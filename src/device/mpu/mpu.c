@@ -597,8 +597,12 @@ Std_ReturnType mpu_get_host_memory(CoreIdType core_id, AthrillAddrType addr,
 {
 	MpuAddressRegionType *region;
 	AthrillAddrType end;
+#ifdef CPU_CONFIG_MEMORY_PROTECTION_ENABLE
+	/* mpu_types.h declares CpuMemoryAccessType (target_cpu.h) only with memory protection;
+	 * without it CPU_HAS_PERMISSION() drops this argument. */
 	CpuMemoryAccessType access = write ? CpuMemoryAccess_WRITE : CpuMemoryAccess_READ;
 	(void)access;
+#endif
 
 	if (size == 0U) {
 		*data = NULL;
