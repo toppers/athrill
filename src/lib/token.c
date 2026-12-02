@@ -41,6 +41,18 @@ static bool is_delimiter(char c, char *ex_c)
 	return FALSE;
 }
 
+#ifdef _WIN32
+/*
+ * Windows: the ':' after a drive letter ("C:/path", "C:\\path") belongs to the
+ * path, so it does not end the token.
+ */
+static bool is_drive_letter_colon(const TokenStringType *buffer, const uint8 *str, uint32 i, uint32 len)
+{
+	return (buffer->len == 1U) && isalpha(buffer->str[0]) && (str[i] == ':')
+		&& ((i + 1U) < len) && ((str[i + 1U] == '/') || (str[i + 1U] == '\\'));
+}
+#endif
+
 static void set_token(TokenContainerType *token_container, TokenStringType *buffer)
 {
 	uint32 inx = token_container->num - 1;
@@ -113,7 +125,11 @@ static Std_ReturnType token_split_common(TokenContainerType *token_container, ui
 			state = TOKEN_CHECK_STATE_CODE;
 			break;
 		case TOKEN_CHECK_STATE_CODE:
-			if (is_delimiter(str[i], demiliter) == TRUE) {
+			if ((is_delimiter(str[i], demiliter) == TRUE)
+#ifdef _WIN32
+				&& !is_drive_letter_colon(&buffer, str, i, len)
+#endif
+				) {
 				set_token(token_container, &buffer);
 				buffer.len = 0;
 				state = TOKEN_CHECK_STATE_DEMILITER;
