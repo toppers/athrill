@@ -44,11 +44,16 @@ static bool is_delimiter(char c, char *ex_c)
 #ifdef _WIN32
 /*
  * Windows: the ':' after a drive letter ("C:/path", "C:\\path") belongs to the
- * path, so it does not end the token.
+ * path, so it does not end the token. The path is the whole token or follows
+ * a '=' ("name=C:/path", as in DEVICE_CONFIG_DEVICE_PLUGIN_<n>).
  */
 static bool is_drive_letter_colon(const TokenStringType *buffer, const uint8 *str, uint32 i, uint32 len)
 {
-	return (buffer->len == 1U) && isalpha(buffer->str[0]) && (str[i] == ':')
+	uint32 n = buffer->len;
+
+	return (n >= 1U) && isalpha(buffer->str[n - 1U])
+		&& ((n == 1U) || (buffer->str[n - 2U] == '='))
+		&& (str[i] == ':')
 		&& ((i + 1U) < len) && ((str[i + 1U] == '/') || (str[i + 1U] == '\\'));
 }
 #endif
