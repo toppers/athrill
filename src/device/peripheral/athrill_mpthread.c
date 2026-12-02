@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include <pthread.h>
+#include "osdep_thread.h"
 #include "assert.h"
 #include <time.h>
 
@@ -15,13 +15,13 @@ typedef struct {
     uint32              timeout;
     MpthrStatusType     status;
     MpthrOperationType  *op;
-	pthread_t           thread;
-    pthread_mutex_t     mutex;
-    pthread_cond_t      cond;
+	osdep_thread_t           thread;
+    osdep_mutex_t     mutex;
+    osdep_cond_t      cond;
 } MpthrInfoType;
 
 static uint32 mpthread_num = 0;
-static pthread_mutex_t     mpthread_mutex = PTHREAD_MUTEX_INITIALIZER;
+static osdep_mutex_t     mpthread_mutex = OSDEP_MUTEX_INITIALIZER;
 #define MPTHREAD_MAX_NUM	1024
 static MpthrInfoType mpthread_info[1024];
 
@@ -38,12 +38,12 @@ static void *mpthread_run(void *arg)
     while (TRUE) {
         if (mpthread_info[id].status != MPTHR_STATUS_RUNNING) {
             if (mpthread_info[id].timeout == 0) {
-                pthread_cond_wait(&mpthread_info[id].cond, &mpthread_info[id].mutex);
+                osdep_cond_wait(&mpthread_info[id].cond, &mpthread_info[id].mutex);
             }
             else {
                 abstime.tv_sec = 0;
                 abstime.tv_nsec = mpthread_info[id].timeout * 1000;
-                pthread_cond_timedwait(&mpthread_info[id].cond, &mpthread_info[id].mutex, &abstime);
+                osdep_cond_timedwait(&mpthread_info[id].cond, &mpthread_info[id].mutex, &abstime);
             }
             continue;
         }
@@ -68,10 +68,10 @@ Std_ReturnType mpthread_register(MpthrIdType *id, MpthrOperationType *op)
 {
     MpthrIdType new_id;
     
-    pthread_mutex_lock(&mpthread_mutex);
+    osdep_mutex_lock(&mpthread_mutex);
     if (mpthread_num >= MPTHREAD_MAX_NUM) {
     	printf("ERROR: max(%u) mpthread creation litmit\n", MPTHREAD_MAX_NUM);
-        pthread_mutex_unlock(&mpthread_mutex);
+        osdep_mutex_unlock(&mpthread_mutex);
     	return STD_E_LIMIT;
     }
     new_id = mpthread_num;
@@ -82,12 +82,12 @@ Std_ReturnType mpthread_register(MpthrIdType *id, MpthrOperationType *op)
     mpthread_info[new_id].status = MPTHR_STATUS_INITIALIZING;
     mpthread_info[new_id].op = op;
 
-    pthread_mutex_init(&mpthread_info[new_id].mutex, NULL);
-    pthread_cond_init(&mpthread_info[new_id].cond, NULL);
-    pthread_create(&mpthread_info[new_id].thread , NULL , mpthread_run , (void*)&mpthread_info[new_id]);
+    osdep_mutex_init(&mpthread_info[new_id].mutex);
+    osdep_cond_init(&mpthread_info[new_id].cond);
+    osdep_thread_create(&mpthread_info[new_id].thread, mpthread_run, (void*)&mpthread_info[new_id]);
 
     *id = new_id;
-    pthread_mutex_unlock(&mpthread_mutex);
+    osdep_mutex_unlock(&mpthread_mutex);
     return STD_E_OK;
 }
 
@@ -99,7 +99,7 @@ void mpthread_lock(MpthrIdType id)
     if (id >= mpthread_num) {
         return;
     }
-    pthread_mutex_lock(&mpthread_info[id].mutex);
+    osdep_mutex_lock(&mpthread_info[id].mutex);
     return;
 }
 
@@ -108,7 +108,7 @@ void mpthread_unlock(MpthrIdType id)
     if (id >= mpthread_num) {
         return;
     }
-    pthread_mutex_unlock(&mpthread_info[id].mutex);
+    osdep_mutex_unlock(&mpthread_info[id].mutex);
     return;
 }
 
@@ -127,7 +127,7 @@ Std_ReturnType mpthread_start_proc(MpthrIdType id)
     }
     mpthread_lock(id);
     mpthread_info[id].status = MPTHR_STATUS_RUNNING;
-    pthread_cond_signal(&mpthread_info[id].cond);
+    osdep_cond_signal(&mpthread_info[id].cond);
     mpthread_unlock(id);
     return STD_E_OK;
 }

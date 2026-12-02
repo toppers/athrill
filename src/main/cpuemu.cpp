@@ -952,7 +952,12 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 				analize_memmap_arguments(&memcfg_token_container, map, memp);
 				info.fd = mapped_file.fd;
 				info.addr = CAST_UINT32_TO_ADDR(memcfg_token_container.array[1].body.hex.value);
+#if defined(EXDEV_ENABLE) && defined(OS_LINUX)
+				/* athrill_device.c is built only with EXDEV_ENABLE and defines this only for OS_LINUX. */
 				athrill_device_set_mmap_info(&info);
+#else
+				(void)info;
+#endif
 			}
 		}
 		else if (!strcmp("MALLOC", (char*)memcfg_token_container.array[0].body.str.str)) {

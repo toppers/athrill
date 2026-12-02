@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include <pthread.h>
+#include "osdep_thread.h"
 #include <sys/time.h>
 
 
@@ -16,15 +16,15 @@ typedef enum {
 	THREAD_STATE_RUNNING,
 	THREAD_STATE_WAIT,
 } DbgCpuThrStateType;
-static pthread_mutex_t dbg_mutex;
-static pthread_cond_t dbg_cv;
-static pthread_cond_t cpu_cv;
+static osdep_mutex_t dbg_mutex;
+static osdep_cond_t dbg_cv;
+static osdep_cond_t cpu_cv;
 static volatile DbgCpuThrStateType dbgthr_state = THREAD_STATE_RUNNING;
 static volatile DbgCpuThrStateType cputhr_state = THREAD_STATE_WAIT;
 /*
  * Wake-up request for the CPU thread, guarded by dbg_mutex.
  * The debugger may ask the CPU to run before the CPU thread has reached
- * pthread_cond_wait() (commands arrive at once through a pipe). A bare
+ * osdep_cond_wait() (commands arrive at once through a pipe). A bare
  * signal would be lost then and the CPU would never run; the flag keeps
  * the request until the CPU thread takes it.
  */
@@ -32,9 +32,9 @@ static std_bool cputhr_wakeup_requested = FALSE;
 
 void cputhr_control_init(void)
 {
-	pthread_mutex_init(&dbg_mutex, NULL);
-	pthread_cond_init(&dbg_cv, NULL);
-	pthread_cond_init(&cpu_cv, NULL);
+	osdep_mutex_init(&dbg_mutex);
+	osdep_cond_init(&dbg_cv);
+	osdep_cond_init(&cpu_cv);
 	return;
 
 }
@@ -67,75 +67,75 @@ static void *cpuemu_thread_run(void* arg)
 #endif
 void cputhr_control_start(void *(*cpu_run) (void *))
 {
-	pthread_t thread;
+	osdep_thread_t thread;
 	cputhr_state = THREAD_STATE_RUNNING;
-	pthread_create(&thread , NULL , cpu_run , NULL);
+	osdep_thread_create(&thread, cpu_run, NULL);
 }
 
 
 void cputhr_control_cpu_wait(void)
 {
-	pthread_mutex_lock(&dbg_mutex);
+	osdep_mutex_lock(&dbg_mutex);
 	cputhr_state = THREAD_STATE_WAIT;
 	while (cputhr_wakeup_requested == FALSE) {
-		pthread_cond_wait(&cpu_cv, &dbg_mutex);
+		osdep_cond_wait(&cpu_cv, &dbg_mutex);
 	}
 	cputhr_wakeup_requested = FALSE;
 	cputhr_state = THREAD_STATE_RUNNING;
-	pthread_mutex_unlock(&dbg_mutex);
+	osdep_mutex_unlock(&dbg_mutex);
 	return;
 }
 void cputhr_control_dbg_wait(void)
 {
-	pthread_mutex_lock(&dbg_mutex);
+	osdep_mutex_lock(&dbg_mutex);
 	dbgthr_state = THREAD_STATE_WAIT;
-	pthread_cond_wait(&dbg_cv, &dbg_mutex);
+	osdep_cond_wait(&dbg_cv, &dbg_mutex);
 	dbgthr_state = THREAD_STATE_RUNNING;
-	pthread_mutex_unlock(&dbg_mutex);
+	osdep_mutex_unlock(&dbg_mutex);
 	return;
 }
 
 void cputhr_control_dbg_wakeup_cpu_and_wait_for_cpu_stopped(void)
 {
-	pthread_mutex_lock(&dbg_mutex);
+	osdep_mutex_lock(&dbg_mutex);
 	cputhr_wakeup_requested = TRUE;
-	pthread_cond_signal(&cpu_cv);
+	osdep_cond_signal(&cpu_cv);
 	/* Stopped again: the request was taken and the CPU is waiting. */
 	while ((cputhr_wakeup_requested == TRUE) || (cputhr_state == THREAD_STATE_RUNNING)) {
-		pthread_mutex_unlock(&dbg_mutex);
+		osdep_mutex_unlock(&dbg_mutex);
 
 		target_os_api_sleep(50);
 
-		pthread_mutex_lock(&dbg_mutex);
+		osdep_mutex_lock(&dbg_mutex);
 	}
-	pthread_mutex_unlock(&dbg_mutex);
+	osdep_mutex_unlock(&dbg_mutex);
 	return;
 }
 
 void cputhr_control_dbg_waitfor_cpu_stopped(void)
 {
-	pthread_mutex_lock(&dbg_mutex);
+	osdep_mutex_lock(&dbg_mutex);
 	while (cputhr_state == THREAD_STATE_RUNNING) {
-		pthread_mutex_unlock(&dbg_mutex);
+		osdep_mutex_unlock(&dbg_mutex);
 
 		target_os_api_sleep(50);
 
-		pthread_mutex_lock(&dbg_mutex);
+		osdep_mutex_lock(&dbg_mutex);
 	}
-	pthread_mutex_unlock(&dbg_mutex);
+	osdep_mutex_unlock(&dbg_mutex);
 	return;
 }
 
 void cputhr_control_dbg_wakeup_cpu(void)
 {
-	pthread_mutex_lock(&dbg_mutex);
+	osdep_mutex_lock(&dbg_mutex);
 	cputhr_wakeup_requested = TRUE;
-	pthread_cond_signal(&cpu_cv);
-	pthread_mutex_unlock(&dbg_mutex);
+	osdep_cond_signal(&cpu_cv);
+	osdep_mutex_unlock(&dbg_mutex);
 }
 void cputhr_control_cpu_wakeup_dbg(void)
 {
-	pthread_mutex_lock(&dbg_mutex);
-	pthread_cond_signal(&dbg_cv);
-	pthread_mutex_unlock(&dbg_mutex);
+	osdep_mutex_lock(&dbg_mutex);
+	osdep_cond_signal(&dbg_cv);
+	osdep_mutex_unlock(&dbg_mutex);
 }
