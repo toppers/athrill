@@ -808,10 +808,12 @@ Std_ReturnType cpuemu_load_devcfg(const char *path)
 				&& (strcmp((char *)devcfg_token_container.array[0].body.str.str,
 					"DEVICE_CONFIG_HOST_FUNCTION") == 0))) {
 			std::cout << "ERROR: the token is invalid " << dvcfg_buffer << " on " << path << "...\n";
+			err = STD_E_INVALID;	/* token_split() set err to STD_E_OK */
 			goto errdone;
 		}
 		if (cpuemu_devcfg.param_num >= CPUEMU_DEVCFG_PARAM_MAXNUM) {
 			std::cout << "ERROR: too many device parameters on " << path << "...\n";
+			err = STD_E_INVALID;
 			goto errdone;
 		}
 		cpuemu_devcfg.param[cpuemu_devcfg.param_num].key = devcfg_token_container.array[0];
@@ -894,6 +896,7 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 		 */
 		if ((memcfg_token_container.num != 3) && (memcfg_token_container.num != 4)) {
 			std::cout << "ERROR: the token is invalid " << memcfg_buffer << " on " << path << "...\n";
+			err = STD_E_INVALID;	/* token_split() set err to STD_E_OK */
 			goto errdone;
 		}
 		if (!strcmp("ROM", (char*)memcfg_token_container.array[0].body.str.str)) {
