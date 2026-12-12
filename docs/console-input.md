@@ -13,7 +13,10 @@ guest. Tab and arrow-key sequences reach the guest as input bytes. On POSIX, Ath
 uses termios to disable canonical input, echo, and input translation while keeping
 Ctrl+C as an interrupt. On Windows, Athrill disables line input and echo, keeps
 processed input for Ctrl+C, and enables virtual terminal input for key sequences.
-Athrill restores the saved terminal mode on normal exit, the `-t` limit, errors that
+When stdout is a console, Athrill also enables virtual terminal processing on it,
+so the classic console host interprets the guest shell's line editing sequences
+(`ESC[K`, cursor moves) as Windows Terminal does.
+Athrill restores the saved terminal modes on normal exit, the `-t` limit, errors that
 exit the process, and Ctrl+C. On POSIX the SIGTERM shutdown path also restores it.
 
 ## Clock stamps and buffering
