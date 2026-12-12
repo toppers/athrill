@@ -109,6 +109,8 @@ endif()
 
 set(ATHRILL_MAIN_SOURCES
 	"${ATHRILL_SRC_DIR}/main/cpuemu.cpp"
+	"${ATHRILL_SRC_DIR}/main/console_input.cpp"
+	"${ATHRILL_SRC_DIR}/main/console_input_buffer.c"
 	"${ATHRILL_SRC_DIR}/main/athrill_host_function.c"
 	"${ATHRILL_SRC_DIR}/main/athrill_idle_spin_halt.c"
     "${ATHRILL_OSDEP_SOURCE}"

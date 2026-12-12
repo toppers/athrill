@@ -6,6 +6,10 @@
 #include <string.h>
 #include <thread>
 
+#include "console_input.h"
+#include "console_input_buffer.h"
+#include "target_console_input.h"
+
 extern "C" {
 #include "cpu.h"
 #include "bus.h"
@@ -157,6 +161,7 @@ void cpuemu_set_entry_addr(AthrillAddrType entry_addr)
 void cpuemu_reset(void)
 {
 	osdep_elaps_reset(&cpuemu_dev_clock);
+	console_input_reset();
 	cpu_init();
 	device_reset(&virtual_cpu, &cpuemu_dev_clock);
 	for (CoreIdType i = 0; i < virtual_cpu.core_id_num; i++) {
@@ -328,6 +333,10 @@ static inline std_bool cpuemu_thread_run_nodbg(int core_id_num)
 	std_bool is_halt;
 	CoreIdType i = 0;
 	Std_ReturnType err;
+
+	if (console_input_pending.load(std::memory_order_relaxed)) {
+		console_input_drain(cpuemu_dev_clock.clock);
+	}
 	/**
 	 * デバイス実行実行
 	 */
@@ -553,9 +562,18 @@ void *cpuemu_thread_run(void* arg)
 	 * devices are never cleaned up while this loop is still using them.
 	 */
 	osdep_terminate_from_main_loop();
+	if (do_cpu_run == cpuemu_thread_run_nodbg) {
+		uint32 console_stdin = 1U;
+
+		(void)cpuemu_get_devcfg_value("DEVICE_CONFIG_CONSOLE_STDIN", &console_stdin);
+		if ((console_stdin != 0U) && (target_console_input_supported() == TRUE)) {
+			console_input_start();
+		}
+	}
 	cpuemu_real_time_start = std::chrono::steady_clock::now();
 	while (TRUE) {
 		if ((*clockp)>= end_clock) {
+			osdep_console_input_restore();
 			dbg_log_sync();
 			athrill_hakoniwa_finalize();
 			std::cout << "EXIT for timeout(" << cpuemu_dev_clock.clock << ").\n";

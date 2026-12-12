@@ -136,6 +136,12 @@ ordinary getters return the first compatible entry.
 | `DEBUG_FUNC_ENABLE_SYNC_TIME` | On POSIX, keep clock skipping at most this many microseconds ahead: a skip longer than the value sleeps off the excess. | `0`; only used when a clock skip occurs. Windows ignores it. | `DEBUG_FUNC_ENABLE_SYNC_TIME 1000` |
 | `DEBUG_FUNC_SHOW_SKIP_TIME` | Nonzero prints each skip interval and elapsed wall time. | `0`; only used when a clock skip occurs. Windows ignores it. | `DEBUG_FUNC_SHOW_SKIP_TIME 1` |
 
+### Console input
+
+| Key | Meaning and accepted values | Default and dependency | Example line |
+| --- | --- | --- | --- |
+| `DEVICE_CONFIG_CONSOLE_STDIN` | Nonzero enables [console input from the terminal](console-input.md). `0` disables it. | `1`. Requires a terminal on stdin, a supporting target, and a run outside the debugger. | `DEVICE_CONFIG_CONSOLE_STDIN 0` |
+
 ### Debugger, symbols, and logging
 
 | Key | Meaning and accepted values | Default and dependency | Example line |
