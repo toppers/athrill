@@ -54,6 +54,11 @@ static inline int osdep_thread_create(osdep_thread_t *thread, void *(*start)(voi
 	return 0;
 }
 
+static inline void osdep_thread_detach(osdep_thread_t thread)
+{
+	(void)CloseHandle(thread);
+}
+
 static inline int osdep_mutex_init(osdep_mutex_t *mutex)
 {
 	InitializeSRWLock(mutex);
@@ -113,6 +118,12 @@ typedef pthread_cond_t osdep_cond_t;
 #define OSDEP_MUTEX_INITIALIZER PTHREAD_MUTEX_INITIALIZER
 
 #define osdep_thread_create(thread, start, arg)	pthread_create((thread), NULL, (start), (arg))
+
+static inline void osdep_thread_detach(osdep_thread_t thread)
+{
+	(void)pthread_detach(thread);
+}
+
 #define osdep_mutex_init(mutex)			pthread_mutex_init((mutex), NULL)
 #define osdep_mutex_lock(mutex)			pthread_mutex_lock(mutex)
 #define osdep_mutex_unlock(mutex)		pthread_mutex_unlock(mutex)

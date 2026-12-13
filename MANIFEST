@@ -21,6 +21,7 @@ command/remote/remote_cui_client/cpuemu_config.h
 command/remote/remote_cui_client/main.c
 config/hakoniwa/athrill-pdudef.json
 docs/configuration.md
+docs/console-input.md
 src/bus/bus.c
 src/bus/bus.h
 src/cpu/cpu.h
@@ -166,6 +167,7 @@ src/inc/std_cpu_ops.h
 src/inc/std_device_ops.h
 src/inc/std_errno.h
 src/inc/std_types.h
+src/inc/target_console_input.h
 src/lib/assert.h
 src/lib/athrill_memory.h
 src/lib/comm_buffer.c
@@ -246,6 +248,10 @@ src/lib/winsock_wrapper/winsock_wrapper.c
 src/lib/winsock_wrapper/winsock_wrapper.h
 src/main/athrill_host_function.c
 src/main/athrill_idle_spin_halt.c
+src/main/console_input.cpp
+src/main/console_input.h
+src/main/console_input_buffer.c
+src/main/console_input_buffer.h
 src/main/cpuemu.cpp
 src/main/main.cpp
 src/main/option/argument_parser.c
@@ -253,10 +259,13 @@ src/main/option/argument_parser.h
 src/main/option/option.c
 src/main/option/option.h
 src/osdep/osdep.h
+src/osdep/osdep_thread.h
 src/osdep/posix/osdep_posix.c
 src/osdep/windows/include/sys/time.h
 src/osdep/windows/include/unistd.h
 src/osdep/windows/osdep_windows.c
+test/console_input_buffer_test.c
+test/console_input_buffer_test.sh
 test/malformed_elf_test.py
 test/symbol_lookup_test.c
 tools/check-config-docs.sh

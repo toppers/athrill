@@ -5,6 +5,7 @@
 #include "target/target_os_api.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -14,6 +15,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <termios.h>
 #include <unistd.h>
 
 /*
@@ -30,6 +32,7 @@ static pthread_once_t osdep_terminate_once = PTHREAD_ONCE_INIT;
 #define OSDEP_TERMINATE_GRACE_SEC 3
 static void (*osdep_cleanup)(void);
 static std_bool osdep_terminate_polled = FALSE;
+static std_bool osdep_terminate_thread_started = FALSE;
 /* Written by the SIGTERM thread, read by the main loop: an atomic, not volatile. */
 static atomic_int osdep_terminate_requested = 0;
 
@@ -37,6 +40,7 @@ static void osdep_run_cleanup_and_exit(void)
 {
 	void (*cleanup)(void);
 
+	osdep_console_input_restore();
 	pthread_mutex_lock(&osdep_terminate_mutex);
 	cleanup = osdep_cleanup;
 	pthread_mutex_unlock(&osdep_terminate_mutex);
@@ -74,6 +78,7 @@ static void *osdep_terminate_thread(void *arg)
 	 * the cleanup rather than cleaning up under the running loop.
 	 */
 	sleep(OSDEP_TERMINATE_GRACE_SEC);
+	osdep_console_input_restore();
 	fprintf(stderr, "athrill: no exit %d s after SIGTERM, leaving without cleanup\n", OSDEP_TERMINATE_GRACE_SEC);
 	_exit(1);
 	return NULL;
@@ -83,13 +88,20 @@ static void *osdep_terminate_thread(void *arg)
 static void osdep_start_terminate_thread(void)
 {
 	sigset_t signals;
+	sigset_t saved_signals;
 	pthread_t thread;
 
 	sigemptyset(&signals);
 	sigaddset(&signals, SIGTERM);
-	(void)pthread_sigmask(SIG_BLOCK, &signals, NULL);
+	if (pthread_sigmask(SIG_BLOCK, &signals, &saved_signals) != 0) {
+		return;
+	}
 	if (pthread_create(&thread, NULL, osdep_terminate_thread, NULL) == 0) {
+		osdep_terminate_thread_started = TRUE;
 		(void)pthread_detach(thread);
+	}
+	else {
+		(void)pthread_sigmask(SIG_SETMASK, &saved_signals, NULL);
 	}
 }
 
@@ -115,6 +127,120 @@ void osdep_handle_terminate_request(void)
 		return;
 	}
 	osdep_run_cleanup_and_exit();
+}
+
+static pthread_mutex_t console_mode_mutex = PTHREAD_MUTEX_INITIALIZER;
+static std_bool console_mode_active;
+static struct termios console_saved_mode;
+static struct sigaction console_saved_sigint;
+
+static void osdep_console_input_sigint(int signum)
+{
+	int saved_errno = errno;
+
+	(void)signum;
+	/* The existing SIGTERM path can restore the terminal and clean up safely. */
+	(void)kill(getpid(), SIGTERM);
+	errno = saved_errno;
+}
+
+static std_bool osdep_console_input_set_mode(void)
+{
+	struct termios mode;
+	struct sigaction action = { 0 };
+
+	if (tcgetattr(STDIN_FILENO, &console_saved_mode) != 0) {
+		return FALSE;
+	}
+	if (atexit(osdep_console_input_restore) != 0) {
+		return FALSE;
+	}
+	action.sa_handler = osdep_console_input_sigint;
+	sigemptyset(&action.sa_mask);
+	if (sigaction(SIGINT, &action, &console_saved_sigint) != 0) {
+		return FALSE;
+	}
+	mode = console_saved_mode;
+	mode.c_iflag = 0;
+	mode.c_lflag &= ~(ICANON | ECHO | ECHONL | IEXTEN);
+	mode.c_lflag |= ISIG;
+	mode.c_cc[VMIN] = 1;
+	mode.c_cc[VTIME] = 0;
+	mode.c_cc[VINTR] = 3;
+	mode.c_cc[VQUIT] = _POSIX_VDISABLE;
+	mode.c_cc[VSUSP] = _POSIX_VDISABLE;
+#ifdef VDSUSP
+	mode.c_cc[VDSUSP] = _POSIX_VDISABLE;
+#endif
+	if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) != 0) {
+		(void)sigaction(SIGINT, &console_saved_sigint, NULL);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+std_bool osdep_console_input_open(void)
+{
+	pid_t foreground;
+	std_bool active;
+
+	if (!osdep_terminate_thread_started || !isatty(STDIN_FILENO)) {
+		return FALSE;
+	}
+	/* Reading a controlling terminal from a shell background job would stop it. */
+	foreground = tcgetpgrp(STDIN_FILENO);
+	if ((foreground >= 0) && (foreground != getpgrp())) {
+		return FALSE;
+	}
+	pthread_mutex_lock(&console_mode_mutex);
+	console_mode_active = osdep_console_input_set_mode();
+	active = console_mode_active;
+	pthread_mutex_unlock(&console_mode_mutex);
+	return active;
+}
+
+uint32 osdep_console_input_read(uint8 *data, uint32 size)
+{
+	struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
+
+	for (;;) {
+		int ready = poll(&input, 1, -1);
+		if ((ready < 0) && (errno == EINTR)) {
+			continue;
+		}
+		if ((ready <= 0) || !(input.revents & POLLIN)) {
+			return 0U;
+		}
+		ssize_t count = read(STDIN_FILENO, data, size);
+		if ((count < 0) && ((errno == EINTR) || (errno == EAGAIN))) {
+			continue;
+		}
+		return (count > 0) ? (uint32)count : 0U;
+	}
+}
+
+void osdep_console_input_restore(void)
+{
+	sigset_t signals;
+	sigset_t saved_signals;
+	int mask_result;
+	int result;
+
+	pthread_mutex_lock(&console_mode_mutex);
+	if (console_mode_active) {
+		sigemptyset(&signals);
+		sigaddset(&signals, SIGTTOU);
+		mask_result = pthread_sigmask(SIG_BLOCK, &signals, &saved_signals);
+		do {
+			result = tcsetattr(STDIN_FILENO, TCSANOW, &console_saved_mode);
+		} while ((result < 0) && (errno == EINTR));
+		if (mask_result == 0) {
+			(void)pthread_sigmask(SIG_SETMASK, &saved_signals, NULL);
+		}
+		(void)sigaction(SIGINT, &console_saved_sigint, NULL);
+		console_mode_active = FALSE;
+	}
+	pthread_mutex_unlock(&console_mode_mutex);
 }
 
 void osdep_elaps_reset(struct DeviceClockType *clock)

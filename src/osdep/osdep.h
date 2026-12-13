@@ -28,6 +28,10 @@ extern void osdep_install_terminate_handler(void (*cleanup)(void));
  */
 extern void osdep_terminate_from_main_loop(void);
 extern void osdep_handle_terminate_request(void);
+/* stdin terminal mode and raw byte reads for the background console reader. */
+extern std_bool osdep_console_input_open(void);
+extern uint32 osdep_console_input_read(uint8 *data, uint32 size);
+extern void osdep_console_input_restore(void);
 extern void osdep_elaps_reset(struct DeviceClockType *clock);
 extern void osdep_elaps_start(struct DeviceClockType *clock);
 extern void osdep_elaps_end(struct DeviceClockType *clock);
