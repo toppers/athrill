@@ -6,6 +6,8 @@
 #include "target_cpu.h"
 #include "assert.h"
 #include "athrill_memory.h"
+#include "athrill_idle_spin_halt.h"
+#include "std_errno.h"
 
 typedef struct {
 	/*
@@ -44,15 +46,42 @@ typedef struct {
 	CpuCoreType					cores[CPU_CONFIG_CORE_NUM];
 	uint32						cached_code_num;
 	CachedOperationCodeType		**cached_code;
+	CachedOperationCodeType *last_cached_code;
+	AthrillMemHeadType memory;
+	AthrillIdleSpinHaltState halt;
+#ifdef ATHRILL_TARGET_CPU_CONTEXT
+	TargetCpuStateType target_state;
+#endif
 } CpuType;
 
-extern CpuType	virtual_cpu;
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifdef ATHRILL_TARGET_CPU_CONTEXT
+Std_ReturnType cpu_supply_clock_for(CpuType *cpu, CoreIdType id);
+Std_ReturnType cpu_supply_clocks_for(CpuType *cpu, CoreIdType id, uint64 max_clocks, uint64 *clock, uint64 *executed);
+#endif
+
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+CpuType *athrill_current_cpu(void);
+#define virtual_cpu (*athrill_current_cpu())
+#define ATHRILL_CPU_DEFINITION
+#else
+extern CpuType virtual_cpu;
+#define ATHRILL_CPU_DEFINITION CpuType virtual_cpu;
+#endif
+
+#ifdef __cplusplus
+}
+#endif
 #define CPU_CONFIG_GET_CORE_ID_NUM()	((int)virtual_cpu.core_id_num)
 
 static inline CachedOperationCodeType *virtual_cpu_get_cached_code(AthrillAddrType pc)
 {
 	uint32 i;
-	static CachedOperationCodeType *last = NULL;
+	CpuType *cpu = &virtual_cpu;
+	CachedOperationCodeType *last = cpu->last_cached_code;
 
 	if (last != NULL) {
 		if ((pc >= last->code_start_addr) && (pc < (last->code_start_addr + last->code_size))) {
@@ -60,15 +89,15 @@ static inline CachedOperationCodeType *virtual_cpu_get_cached_code(AthrillAddrTy
 		}
 	}
 
-	for (i = 0; i < virtual_cpu.cached_code_num; i++) {
-		if (pc < virtual_cpu.cached_code[i]->code_start_addr) {
+	for (i = 0; i < cpu->cached_code_num; i++) {
+		if (pc < cpu->cached_code[i]->code_start_addr) {
 			continue;
 		}
-		else if (pc >= (virtual_cpu.cached_code[i]->code_start_addr + virtual_cpu.cached_code[i]->code_size)) {
+		else if (pc >= (cpu->cached_code[i]->code_start_addr + cpu->cached_code[i]->code_size)) {
 			continue;
 		}
-		last = virtual_cpu.cached_code[i];
-		return virtual_cpu.cached_code[i];
+		cpu->last_cached_code = cpu->cached_code[i];
+		return cpu->last_cached_code;
 	}
 	/*
 	 * not reached.
@@ -78,10 +107,12 @@ static inline CachedOperationCodeType *virtual_cpu_get_cached_code(AthrillAddrTy
 
 static inline void virtual_cpu_add_cached_code(CachedOperationCodeType *cached_code)
 {
-	virtual_cpu.cached_code_num++;
-	virtual_cpu.cached_code = (CachedOperationCodeType**)realloc(virtual_cpu.cached_code, virtual_cpu.cached_code_num * (sizeof (CachedOperationCodeType*)));
-	ASSERT(virtual_cpu.cached_code != NULL);
-	virtual_cpu.cached_code[virtual_cpu.cached_code_num - 1] = cached_code;
+	CpuType *cpu = &virtual_cpu;
+
+	cpu->cached_code_num++;
+	cpu->cached_code = (CachedOperationCodeType**)realloc(cpu->cached_code, cpu->cached_code_num * (sizeof (CachedOperationCodeType*)));
+	ASSERT(cpu->cached_code != NULL);
+	cpu->cached_code[cpu->cached_code_num - 1] = cached_code;
 	return;
 }
 /*

@@ -15,7 +15,15 @@ extern "C" {
 }
 #include "hakoniwa/athrill_hakoniwa.h"
 
-AthrillMemHeadType athrill_mem_head = { NULL, NULL };
+void *athrill_mem_alloc(uint32 size)
+{
+	return athrill_mem_alloc_from(&virtual_cpu.memory, size);
+}
+
+BusAccessLog *athrill_bus_access_log(void)
+{
+	return &mpu_address_map.log;
+}
 
 // The C exit handlers and debugger CPU can outlive the CLI's stack frame.
 AthrillMachine AthrillMachine::process_machine;
@@ -31,6 +39,16 @@ AthrillMachine &AthrillMachine::current()
 		std::abort();
 	}
 	return *thread_machine;
+}
+
+CpuType *athrill_current_cpu(void)
+{
+	return &AthrillMachine::current().cpu();
+}
+
+MpuAddressMapType *athrill_current_mpu(void)
+{
+	return &AthrillMachine::current().mpu();
 }
 #endif
 
@@ -116,6 +134,9 @@ AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, Mach
 
 	Handle machine(&process_machine);
 	(void)athrill_exchange_thread_machine(machine.get());
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	machine->mpu() = athrill_initial_mpu_address_map;
+#endif
 	machine->clock.set_end_clock(ULLONG_MAX);
 	machine->options = &options;
 	AthrillAddrType entry_addr = 0U;

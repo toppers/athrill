@@ -10,10 +10,10 @@ extern "C" {
 
 class alignas(128) MachineClock final {
 public:
-	std_bool run_batch();
+	std_bool run_batch(CpuType &cpu);
 	void start_timing() { real_time_start = std::chrono::steady_clock::now(); }
-	void pace_real_time(uint64 clock);
-	void report_progress(uint64 clock);
+	void pace_real_time(uint64 clock, uint32 cpu_freq);
+	void report_progress(uint64 clock, uint32 cpu_freq);
 	uint64 get_end_clock() const { return end_clock; }
 	void set_end_clock(uint64 clock) { end_clock = clock; }
 

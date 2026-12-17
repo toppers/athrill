@@ -6,6 +6,10 @@ option(ATHRILL_ENABLE_HAKONIWA "Enable Hakoniwa lockstep asset support" OFF)
 option(ATHRILL_ENABLE_GDB_RSP "Enable the GDB remote serial protocol server (target must provide register access)" OFF)
 option(ATHRILL_ENABLE_MULTI_INSTANCE "Use thread-local machine bindings" OFF)
 if(ATHRILL_ENABLE_MULTI_INSTANCE)
+    if(NOT ATHRILL_TARGET_HAS_INITIAL_MPU_MAP)
+        message(FATAL_ERROR
+            "ATHRILL_ENABLE_MULTI_INSTANCE requires the target to define athrill_initial_mpu_address_map")
+    endif()
     add_compile_definitions(ATHRILL_ENABLE_MULTI_INSTANCE)
 endif()
 

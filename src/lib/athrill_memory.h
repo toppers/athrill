@@ -18,7 +18,15 @@ typedef struct {
 	AthrillMemEntryType *currp;
 } AthrillMemHeadType;
 
-extern AthrillMemHeadType athrill_mem_head;
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void *athrill_mem_alloc(uint32 size);
+
+#ifdef __cplusplus
+}
+#endif
 
 static inline void athrill_mem_init(AthrillMemEntryType *entryp)
 {
@@ -28,25 +36,25 @@ static inline void athrill_mem_init(AthrillMemEntryType *entryp)
 	return;
 }
 
-static inline void *athrill_mem_alloc(uint32 size)
+static inline void *athrill_mem_alloc_from(AthrillMemHeadType *head, uint32 size)
 {
 	ASSERT(size <= ATHRILL_MEM_ENTRY_SIZE);
-	if (athrill_mem_head.headp == NULL) {
-		athrill_mem_head.headp = (AthrillMemEntryType*)malloc(sizeof(AthrillMemEntryType));
-		ASSERT(athrill_mem_head.headp != NULL);
-		athrill_mem_head.currp = athrill_mem_head.headp;
-		athrill_mem_init(athrill_mem_head.headp);
+	if (head->headp == NULL) {
+		head->headp = (AthrillMemEntryType*)malloc(sizeof(AthrillMemEntryType));
+		ASSERT(head->headp != NULL);
+		head->currp = head->headp;
+		athrill_mem_init(head->headp);
 	}
-	if (size > athrill_mem_head.currp->freesize) {
+	if (size > head->currp->freesize) {
 		AthrillMemEntryType *new_entryp = (AthrillMemEntryType*)malloc(sizeof(AthrillMemEntryType));
 		ASSERT(new_entryp != NULL);
 		athrill_mem_init(new_entryp);
-		new_entryp->next = athrill_mem_head.currp;
-		athrill_mem_head.currp = new_entryp;
+		new_entryp->next = head->currp;
+		head->currp = new_entryp;
 	}
-	void *retp =  &athrill_mem_head.currp->data[athrill_mem_head.currp->free_start];
-	athrill_mem_head.currp->free_start += size;
-	athrill_mem_head.currp->freesize -= size;
+	void *retp =  &head->currp->data[head->currp->free_start];
+	head->currp->free_start += size;
+	head->currp->freesize -= size;
 	return retp;
 }
 static inline void *athrill_mem_calloc(uint32 memsz, uint32 size)

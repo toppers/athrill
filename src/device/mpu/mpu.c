@@ -32,240 +32,75 @@ MpuAddressRegionOperationType	default_memory_operation = {
 		.get_pointer	= memory_get_pointer
 };
 
-#if 0
-static inline bool has_permission(MpuAddressRegionType *region, CoreIdType core_id)
-{
-	if (	(region->permission != MPU_ADDRESS_REGION_PERM_ALL) &&
-			((region->permission & (1U << core_id)) == FALSE) ) {
-		return FALSE;
-	}
-	return TRUE;
-}
-#endif
-
-/*
- * The containment test used by the region searches: the whole access
- * [addr, addr + search_size) must lie inside the region.
- */
-static inline std_bool region_covers(const MpuAddressRegionType *region, AthrillAddrType addr, AthrillAddrType search_size)
+/* The full access must lie inside the region after applying its mask. */
+static inline std_bool region_covers(const MpuAddressRegionType *region, AthrillAddrType addr, AthrillAddrType size)
 {
 	AthrillAddrType start = region->start;
 	AthrillAddrType end = start + region->size;
-	AthrillAddrType paddr_str = (addr & region->mask);
-	AthrillAddrType paddr_end = paddr_str + search_size;
+	AthrillAddrType paddr = addr & region->mask;
+	AthrillAddrType paddr_end = paddr + size;
 
-	return ((start <= paddr_str) && (paddr_str < end)) &&
-		((start < paddr_end) && (paddr_end <= end));
+	return (start <= paddr) && (paddr < end) && (start < paddr_end) && (paddr_end <= end);
 }
 
-#ifdef SEARCH_REGION_OPTIMIZE
-/*
- * Each search remembers the index of the ROM/RAM region it found last and
- * tries it first, with the same containment test as the full search. An
- * index, not a pointer: dynamic_map is reallocated when regions are added.
- * (It replaces a 1 KiB page cache that started at page 0 with index -1 and
- * did not check the access size against the region end.)
- */
-static inline MpuAddressRegionType *previous_region_covers(int previous, AthrillAddrType addr, AthrillAddrType search_size)
-{
-	MpuAddressRegionType *region;
-
-	if ((previous < 0) || ((uint32)previous >= mpu_address_map.dynamic_map_num)) {
-		return NULL;
-	}
-	region = &mpu_address_map.dynamic_map[previous];
-	if ((region->data == NULL) || !region_covers(region, addr, search_size)) {
-		return NULL;
-	}
-	return region;
-}
-#endif
-
-// オリジナルのsearch_region
-// 最適化の際はこちらをwrite用、search_region_rをreadように使用することで同じページ内へのアクセスを
-// 発生しやすくする。ここを治す場合はsearch_region_rも同じように直すこと
-static inline MpuAddressRegionType *search_region(CoreIdType core_id, AthrillAddrType addr, AthrillAddrType search_size)
+static inline MpuAddressRegionType *search_region(MpuAddressMapType *map, uint32 *hint,
+	AthrillAddrType addr, AthrillAddrType size, const char *caller)
 {
 	uint32 i;
 
-	//printf("addr=0x%x\n", addr);
-
-#ifdef SEARCH_REGION_OPTIMIZE
-	static int previous_index = -1;
-	MpuAddressRegionType *previous_region = previous_region_covers(previous_index, addr, search_size);
-
-	if (previous_region != NULL) {
-		return previous_region;
-	}
-#endif
-
-
-	for (i = 0U; i < mpu_address_map.dynamic_map_num; i++) {
-		AthrillAddrType start = mpu_address_map.dynamic_map[i].start;
-		AthrillAddrType end = start + mpu_address_map.dynamic_map[i].size;
-		AthrillAddrType paddr_str = (addr & mpu_address_map.dynamic_map[i].mask);
-		AthrillAddrType paddr_end = paddr_str + search_size;
-
-		if (	((start <= paddr_str) && (paddr_str < end)) &&
-				((start <  paddr_end) && (paddr_end <= end))
-			) {
-
-#if 0
-			//printf("1:passed1\n");
-			if (has_permission( &mpu_address_map.dynamic_map[i], core_id) == FALSE) {
-				printf("search_region:permission error:addr=0x%x\n", addr);
-				return NULL;
-			}
-#endif
-			if (mpu_address_map.dynamic_map[i].data == NULL) {
-				//MALLOC not malloced region
-				return NULL;
-			}
-			//printf("2:passed1:%u:0x%p\n", i,  &mpu_address_map.map[i]);
-#ifdef SEARCH_REGION_OPTIMIZE
-			previous_index = (int)i;
-#endif
-			return &mpu_address_map.dynamic_map[i];
+	if (hint != NULL && *hint != 0U && *hint <= map->dynamic_map_num) {
+		MpuAddressRegionType *region = &map->dynamic_map[*hint - 1U];
+		if (region->data != NULL && region_covers(region, addr, size)) {
+			return region;
 		}
 	}
-
-
+	for (i = 0U; i < map->dynamic_map_num; i++) {
+		MpuAddressRegionType *region = &map->dynamic_map[i];
+		if (region_covers(region, addr, size)) {
+			if (region->data == NULL) {
+				return NULL;
+			}
+			if (hint != NULL) {
+				*hint = i + 1U;
+			}
+			return region;
+		}
+	}
 	for (i = 0U; i < MPU_CONFIG_REGION_NUM; i++) {
-		AthrillAddrType start = mpu_address_map.map[i].start;
-		AthrillAddrType end = start + mpu_address_map.map[i].size;
-		AthrillAddrType paddr_str = (addr & mpu_address_map.map[i].mask);
-		AthrillAddrType paddr_end = paddr_str + search_size;
-
-#if 0
-		printf("%u:start=0x%x end=0x%x mask=0x%x\n", i, start, end, mpu_address_map.map[i].mask);
-		printf("%u:pstart=0x%x pend=0x%x\n", i, paddr_str, paddr_end);
-#endif
-		if (	((start <= paddr_str) && (paddr_str < end)) &&
-				((start <  paddr_end) && (paddr_end <= end))
-			) {
-#if 0
-			//printf("1:passed1\n");
-			if (has_permission( &mpu_address_map.map[i], core_id) == FALSE) {
-				printf("search_region:permission error:addr=0x%x\n", addr);
-				return NULL;
-			}
-#endif
-			//printf("2:passed1:%u:0x%p\n", i,  &mpu_address_map.map[i]);
-			return &mpu_address_map.map[i];
+		if (region_covers(&map->map[i], addr, size)) {
+			return &map->map[i];
 		}
 	}
-	printf("%s():search_region:not found error:addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
+	printf("%s():search_region:not found error:addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", caller, addr);
 	return NULL;
 }
 
-// Read region
-// 
 #ifdef SEARCH_REGION_OPTIMIZE
-static inline MpuAddressRegionType *search_region_r(CoreIdType core_id, AthrillAddrType addr, AthrillAddrType search_size)
-{
-	uint32 i;
-
-	//printf("addr=0x%x\n", addr);
-
-#ifdef SEARCH_REGION_OPTIMIZE
-	static int previous_index = -1;
-	MpuAddressRegionType *previous_region = previous_region_covers(previous_index, addr, search_size);
-
-	if (previous_region != NULL) {
-		return previous_region;
-	}
-#endif
-
-
-	for (i = 0U; i < mpu_address_map.dynamic_map_num; i++) {
-		AthrillAddrType start = mpu_address_map.dynamic_map[i].start;
-		AthrillAddrType end = start + mpu_address_map.dynamic_map[i].size;
-		AthrillAddrType paddr_str = (addr & mpu_address_map.dynamic_map[i].mask);
-		AthrillAddrType paddr_end = paddr_str + search_size;
-
-		if (	((start <= paddr_str) && (paddr_str < end)) &&
-				((start <  paddr_end) && (paddr_end <= end))
-			) {
-
-#if 0
-			//printf("1:passed1\n");
-			if (has_permission( &mpu_address_map.dynamic_map[i], core_id) == FALSE) {
-				printf("search_region:permission error:addr=0x%x\n", addr);
-				return NULL;
-			}
-#endif
-			if (mpu_address_map.dynamic_map[i].data == NULL) {
-				//MALLOC not malloced region
-				return NULL;
-			}
-			//printf("2:passed1:%u:0x%p\n", i,  &mpu_address_map.map[i]);
-#ifdef SEARCH_REGION_OPTIMIZE
-			previous_index = (int)i;
-#endif
-			return &mpu_address_map.dynamic_map[i];
-		}
-	}
-
-
-	for (i = 0U; i < MPU_CONFIG_REGION_NUM; i++) {
-		AthrillAddrType start = mpu_address_map.map[i].start;
-		AthrillAddrType end = start + mpu_address_map.map[i].size;
-		AthrillAddrType paddr_str = (addr & mpu_address_map.map[i].mask);
-		AthrillAddrType paddr_end = paddr_str + search_size;
-
-#if 0
-		printf("%u:start=0x%x end=0x%x mask=0x%x\n", i, start, end, mpu_address_map.map[i].mask);
-		printf("%u:pstart=0x%x pend=0x%x\n", i, paddr_str, paddr_end);
-#endif
-		if (	((start <= paddr_str) && (paddr_str < end)) &&
-				((start <  paddr_end) && (paddr_end <= end))
-			) {
-#if 0
-			//printf("1:passed1\n");
-			if (has_permission( &mpu_address_map.map[i], core_id) == FALSE) {
-				printf("search_region:permission error:addr=0x%x\n", addr);
-				return NULL;
-			}
-#endif
-			//printf("2:passed1:%u:0x%p\n", i,  &mpu_address_map.map[i]);
-			return &mpu_address_map.map[i];
-		}
-	}
-	printf("%s():search_region:not found error:addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
-	return NULL;
-}
+#define REGION_HINT(map, member) (&(map)->member)
+#define READ_SEARCH_NAME "search_region_r"
 #else
-// Original 
-#define search_region_r search_region
+#define REGION_HINT(map, member) NULL
+#define READ_SEARCH_NAME "search_region"
 #endif
 
-static MpuAddressRegionType *mpu_address_search_region(AthrillAddrType addr, AthrillAddrType size)
+static MpuAddressRegionType *mpu_address_search_region(MpuAddressMapType *map, AthrillAddrType addr, AthrillAddrType size)
 {
 	uint32 i;
-	MpuAddressRegionType *region = NULL;
 
-	for (i = 0U; i < mpu_address_map.dynamic_map_num; i++) {
-		AthrillAddrType start = mpu_address_map.dynamic_map[i].start;
-		AthrillAddrType end = start + mpu_address_map.dynamic_map[i].size;
-		AthrillAddrType paddr_str = (addr & mpu_address_map.dynamic_map[i].mask);
-		AthrillAddrType paddr_end = paddr_str + size;
-
-		if (	((start <= paddr_str) && (paddr_str < end)) &&
-				((start <  paddr_end) && (paddr_end <= end))
-			) {
-			region = &mpu_address_map.dynamic_map[i];
-			break;
+	for (i = 0U; i < map->dynamic_map_num; i++) {
+		if (region_covers(&map->dynamic_map[i], addr, size)) {
+			return &map->dynamic_map[i];
 		}
 	}
-
-	return region;
+	return NULL;
 }
 
 uint8 *mpu_address_get_rom(AthrillAddrType addr, AthrillAddrType size)
 {
+	MpuAddressMapType *map = &mpu_address_map;
 	MpuAddressRegionType *region = NULL;
 
-	region = mpu_address_search_region(addr, size);
+	region = mpu_address_search_region(map, addr, size);
 	if ((region != NULL) && (region->type == READONLY_MEMORY)) {
 		return region->data;
 	}
@@ -273,9 +108,10 @@ uint8 *mpu_address_get_rom(AthrillAddrType addr, AthrillAddrType size)
 }
 uint8 *mpu_address_get_ram(AthrillAddrType addr, AthrillAddrType size)
 {
+	MpuAddressMapType *map = &mpu_address_map;
 	MpuAddressRegionType *region = NULL;
 
-	region = mpu_address_search_region(addr, size);
+	region = mpu_address_search_region(map, addr, size);
 	if ((region != NULL) && (region->type == GLOBAL_MEMORY)) {
 		return region->data;
 	}
@@ -284,54 +120,55 @@ uint8 *mpu_address_get_ram(AthrillAddrType addr, AthrillAddrType size)
 
 uint8 *mpu_address_set_rom_ram(MpuAddressGetType getType, AthrillAddrType addr, AthrillAddrType size, void *mmap_addr)
 {
+	MpuAddressMapType *map = &mpu_address_map;
 	MpuAddressRegionType *region = NULL;
 
-	region = mpu_address_search_region(addr, size);
+	region = mpu_address_search_region(map, addr, size);
 
 	if (region == NULL) {
-		mpu_address_map.dynamic_map_num++;
-		mpu_address_map.dynamic_map = realloc(mpu_address_map.dynamic_map, (sizeof(MpuAddressRegionType)) * mpu_address_map.dynamic_map_num);
-		ASSERT(mpu_address_map.dynamic_map != NULL);
-		mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].start = addr;
-		mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].is_malloc = FALSE;
+		map->dynamic_map_num++;
+		map->dynamic_map = realloc(map->dynamic_map, (sizeof(MpuAddressRegionType)) * map->dynamic_map_num);
+		ASSERT(map->dynamic_map != NULL);
+		map->dynamic_map[map->dynamic_map_num -1].start = addr;
+		map->dynamic_map[map->dynamic_map_num -1].is_malloc = FALSE;
 
-		mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].permission	= MPU_ADDRESS_REGION_PERM_ALL;
-		mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].mask		= MPU_ADDRESS_REGION_MASK_ALL;
-		mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].ops			= &default_memory_operation;
+		map->dynamic_map[map->dynamic_map_num -1].permission	= MPU_ADDRESS_REGION_PERM_ALL;
+		map->dynamic_map[map->dynamic_map_num -1].mask		= MPU_ADDRESS_REGION_MASK_ALL;
+		map->dynamic_map[map->dynamic_map_num -1].ops			= &default_memory_operation;
 
 		if (getType == MpuAddressGetType_ROM) {
-			mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].type = READONLY_MEMORY;
-			mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].size = size;
-			mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data = malloc(size);
+			map->dynamic_map[map->dynamic_map_num -1].type = READONLY_MEMORY;
+			map->dynamic_map[map->dynamic_map_num -1].size = size;
+			map->dynamic_map[map->dynamic_map_num -1].data = malloc(size);
 		}
 		else if (getType == MpuAddressGetType_RAM) {
-			mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].type = GLOBAL_MEMORY;
-			mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].size = size;
-			mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data = calloc(1U, size);
+			map->dynamic_map[map->dynamic_map_num -1].type = GLOBAL_MEMORY;
+			map->dynamic_map[map->dynamic_map_num -1].size = size;
+			map->dynamic_map[map->dynamic_map_num -1].data = calloc(1U, size);
 		}
 		else {
 #ifdef OS_LINUX
-			mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].size = size;
+			map->dynamic_map[map->dynamic_map_num -1].size = size;
 			if (getType == MpuAddressGetType_MMAP) {
 				/* MMAP */
-				mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].type = GLOBAL_MEMORY;
-				mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data = mmap_addr;
+				map->dynamic_map[map->dynamic_map_num -1].type = GLOBAL_MEMORY;
+				map->dynamic_map[map->dynamic_map_num -1].data = mmap_addr;
 			}
 			else if (getType == MpuAddressGetType_MALLOC) {
 				/* MALLOC */
-				mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].type = GLOBAL_MEMORY;
-				mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].is_malloc = TRUE;
-				mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data = NULL;
+				map->dynamic_map[map->dynamic_map_num -1].type = GLOBAL_MEMORY;
+				map->dynamic_map[map->dynamic_map_num -1].is_malloc = TRUE;
+				map->dynamic_map[map->dynamic_map_num -1].data = NULL;
 			}
 #endif /* OS_LINUX */
 		}
 		if (getType == MpuAddressGetType_MALLOC) {
-			ASSERT(mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data == NULL);
+			ASSERT(map->dynamic_map[map->dynamic_map_num -1].data == NULL);
 		}
 		else {
-			ASSERT(mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data != NULL);
+			ASSERT(map->dynamic_map[map->dynamic_map_num -1].data != NULL);
 		}
-		return mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data;
+		return map->dynamic_map[map->dynamic_map_num -1].data;
 	}
 	else {
 		return region->data;
@@ -340,11 +177,12 @@ uint8 *mpu_address_set_rom_ram(MpuAddressGetType getType, AthrillAddrType addr, 
 #ifdef EXDEV_ENABLE
 uint8 *mpu_address_set_dev(AthrillAddrType addr, AthrillAddrType size, void *handler)
 {
+	MpuAddressMapType *map = &mpu_address_map;
 	MpuAddressRegionType *region = NULL;
 	char error_message[512];
 	AthrillExDeviceType *exdev;
 
-	region = mpu_address_search_region(addr, size);
+	region = mpu_address_search_region(map, addr, size);
 	if (region != NULL) {
 		printf("ERROR: addr=0x%" ATHRILL_ADDR_HEX_FORMAT " size=%" ATHRILL_ADDR_DEC_FORMAT " already found existing region(soff=0x%" ATHRILL_ADDR_HEX_FORMAT " size=%" ATHRILL_ADDR_DEC_FORMAT ")\n",
 				addr, size, region->start, region->size);
@@ -377,32 +215,33 @@ uint8 *mpu_address_set_dev(AthrillAddrType addr, AthrillAddrType size, void *han
 		memset(exdev->datap, 0, size);
 	}
 
-	mpu_address_map.dynamic_map_num++;
-	mpu_address_map.dynamic_map = realloc(mpu_address_map.dynamic_map, (sizeof(MpuAddressRegionType)) * mpu_address_map.dynamic_map_num);
-	ASSERT(mpu_address_map.dynamic_map != NULL);
-	mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].type = DEVICE;
-	mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].start = addr;
-	mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].size = size;
-	mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].is_malloc = FALSE;
+	map->dynamic_map_num++;
+	map->dynamic_map = realloc(map->dynamic_map, (sizeof(MpuAddressRegionType)) * map->dynamic_map_num);
+	ASSERT(map->dynamic_map != NULL);
+	map->dynamic_map[map->dynamic_map_num -1].type = DEVICE;
+	map->dynamic_map[map->dynamic_map_num -1].start = addr;
+	map->dynamic_map[map->dynamic_map_num -1].size = size;
+	map->dynamic_map[map->dynamic_map_num -1].is_malloc = FALSE;
 
-	mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].permission	= MPU_ADDRESS_REGION_PERM_ALL;
-	mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].mask		= MPU_ADDRESS_REGION_MASK_ALL;
-	mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data		= (uint8*)exdev->datap;
-	mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].ops			= exdev->ops;
+	map->dynamic_map[map->dynamic_map_num -1].permission	= MPU_ADDRESS_REGION_PERM_ALL;
+	map->dynamic_map[map->dynamic_map_num -1].mask		= MPU_ADDRESS_REGION_MASK_ALL;
+	map->dynamic_map[map->dynamic_map_num -1].data		= (uint8*)exdev->datap;
+	map->dynamic_map[map->dynamic_map_num -1].ops			= exdev->ops;
 
 	device_add_athrill_exdev(
 		exdev,
-		&mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1],
+		&map->dynamic_map[map->dynamic_map_num -1],
 		handler);
-	return mpu_address_map.dynamic_map[mpu_address_map.dynamic_map_num -1].data;
+	return map->dynamic_map[map->dynamic_map_num -1].data;
 }
 #endif
 
 void mpu_address_set_malloc_region(AthrillAddrType addr, AthrillAddrType size)
 {
+	MpuAddressMapType *map = &mpu_address_map;
 	MpuAddressRegionType *region = NULL;
 
-	region = mpu_address_search_region(addr, size);
+	region = mpu_address_search_region(map, addr, size);
 
 	mpu_malloc_add_region(region);
 	return;
@@ -410,31 +249,32 @@ void mpu_address_set_malloc_region(AthrillAddrType addr, AthrillAddrType size)
 
 MpuAddressRegionEnumType mpu_address_region_type_get(AthrillAddrType addr, std_bool *is_malloc)
 {
+	MpuAddressMapType *map = &mpu_address_map;
 	uint32 i;
 
-	for (i = 0U; i < mpu_address_map.dynamic_map_num; i++) {
-		AthrillAddrType start = mpu_address_map.dynamic_map[i].start;
-		AthrillAddrType end = start + mpu_address_map.dynamic_map[i].size;
-		AthrillAddrType paddr_str = (addr & mpu_address_map.dynamic_map[i].mask);
+	for (i = 0U; i < map->dynamic_map_num; i++) {
+		AthrillAddrType start = map->dynamic_map[i].start;
+		AthrillAddrType end = start + map->dynamic_map[i].size;
+		AthrillAddrType paddr_str = (addr & map->dynamic_map[i].mask);
 
 		if ((start <= paddr_str) && (paddr_str < end)) {
 			if (is_malloc != NULL) {
-				*is_malloc = mpu_address_map.dynamic_map[i].is_malloc;
+				*is_malloc = map->dynamic_map[i].is_malloc;
 			}
-			return mpu_address_map.dynamic_map[i].type;
+			return map->dynamic_map[i].type;
 		}
 	}
 
 	for (i = 0U; i < MPU_CONFIG_REGION_NUM; i++) {
-		AthrillAddrType start = mpu_address_map.map[i].start;
-		AthrillAddrType end = start + mpu_address_map.map[i].size;
-		AthrillAddrType paddr_str = (addr & mpu_address_map.map[i].mask);
+		AthrillAddrType start = map->map[i].start;
+		AthrillAddrType end = start + map->map[i].size;
+		AthrillAddrType paddr_str = (addr & map->map[i].mask);
 
 		if ((start <= paddr_str) && (paddr_str < end)) {
 			if (is_malloc != NULL) {
 				*is_malloc = FALSE;
 			}
-			return mpu_address_map.map[i].type;
+			return map->map[i].type;
 		}
 	}
 	//printf("%s():search_region:not found error:addr=0x%x\n", __FUNCTION__, addr);
@@ -444,7 +284,8 @@ MpuAddressRegionEnumType mpu_address_region_type_get(AthrillAddrType addr, std_b
 
 Std_ReturnType mpu_get_data8(CoreIdType core_id, AthrillAddrType addr, uint8 *data)
 {
-	MpuAddressRegionType *region = search_region_r(core_id, addr, 1U);
+	MpuAddressMapType *map = &mpu_address_map;
+	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, read_hint), addr, 1U, READ_SEARCH_NAME);
 	if (region == NULL) {
 		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
 		return STD_E_SEGV;
@@ -460,7 +301,8 @@ Std_ReturnType mpu_get_data8(CoreIdType core_id, AthrillAddrType addr, uint8 *da
 }
 Std_ReturnType mpu_get_data16(CoreIdType core_id, AthrillAddrType addr, uint16 *data)
 {
-	MpuAddressRegionType *region = search_region_r(core_id, addr, 2U);
+	MpuAddressMapType *map = &mpu_address_map;
+	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, read_hint), addr, 2U, READ_SEARCH_NAME);
 	if (region == NULL) {
 		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
 		return STD_E_SEGV;
@@ -477,7 +319,8 @@ Std_ReturnType mpu_get_data16(CoreIdType core_id, AthrillAddrType addr, uint16 *
 
 Std_ReturnType mpu_get_data32(CoreIdType core_id, AthrillAddrType addr, uint32 *data)
 {
-	MpuAddressRegionType *region = search_region_r(core_id, addr, 4U);
+	MpuAddressMapType *map = &mpu_address_map;
+	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, read_hint), addr, 4U, READ_SEARCH_NAME);
 	if (region == NULL) {
 		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
 		return STD_E_SEGV;
@@ -495,8 +338,9 @@ Std_ReturnType mpu_get_data32(CoreIdType core_id, AthrillAddrType addr, uint32 *
 
 Std_ReturnType mpu_put_data8(CoreIdType core_id, AthrillAddrType addr, uint8 data)
 {
+	MpuAddressMapType *map = &mpu_address_map;
 	Std_ReturnType err;
-	MpuAddressRegionType *region = search_region(core_id, addr, 1U);
+	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, write_hint), addr, 1U, "search_region");
 	if (region == NULL) {
 		printf("mpu_put_data8:error1:addr=0x%" ATHRILL_ADDR_HEX_FORMAT " data=%u\n", addr, data);
 		return STD_E_SEGV;
@@ -522,7 +366,8 @@ Std_ReturnType mpu_put_data8(CoreIdType core_id, AthrillAddrType addr, uint8 dat
 
 Std_ReturnType mpu_put_data16(CoreIdType core_id, AthrillAddrType addr, uint16 data)
 {
-	MpuAddressRegionType *region = search_region(core_id, addr, 2U);
+	MpuAddressMapType *map = &mpu_address_map;
+	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, write_hint), addr, 2U, "search_region");
 	if (region == NULL) {
 		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
 		return STD_E_SEGV;
@@ -543,7 +388,8 @@ Std_ReturnType mpu_put_data16(CoreIdType core_id, AthrillAddrType addr, uint16 d
 
 Std_ReturnType mpu_put_data32(CoreIdType core_id, AthrillAddrType addr, uint32 data)
 {
-	MpuAddressRegionType *region = search_region(core_id, addr, 4U);
+	MpuAddressMapType *map = &mpu_address_map;
+	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, write_hint), addr, 4U, "search_region");
 	if (region == NULL) {
 		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
 		return STD_E_SEGV;
@@ -572,7 +418,8 @@ Std_ReturnType mpu_put_data32(CoreIdType core_id, AthrillAddrType addr, uint32 d
 Std_ReturnType mpu_get_memory_window(CoreIdType core_id, AthrillAddrType addr,
 	AthrillAddrType *start, AthrillAddrType *size, uint8 **data, std_bool *writable)
 {
-	MpuAddressRegionType *region = search_region(core_id, addr, 1U);
+	MpuAddressMapType *map = &mpu_address_map;
+	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, write_hint), addr, 1U, "search_region");
 
 	if ((region == NULL) || (region->data == NULL) || (region->ops != &default_memory_operation)
 		|| (region->mask != MPU_ADDRESS_REGION_MASK_ALL)
@@ -595,6 +442,7 @@ Std_ReturnType mpu_get_memory_window(CoreIdType core_id, AthrillAddrType addr,
 Std_ReturnType mpu_get_host_memory(CoreIdType core_id, AthrillAddrType addr,
 	AthrillAddrType size, std_bool write, uint8 **data)
 {
+	MpuAddressMapType *map = &mpu_address_map;
 	MpuAddressRegionType *region;
 	AthrillAddrType end;
 #ifdef CPU_CONFIG_MEMORY_PROTECTION_ENABLE
@@ -612,7 +460,7 @@ Std_ReturnType mpu_get_host_memory(CoreIdType core_id, AthrillAddrType addr,
 	if (end < addr) {
 		return STD_E_SEGV;
 	}
-	region = search_region(core_id, addr, size);
+	region = search_region(map, REGION_HINT(map, write_hint), addr, size, "search_region");
 	if ((region == NULL) || (region->data == NULL) || (region->ops != &default_memory_operation)
 		|| (region->mask != MPU_ADDRESS_REGION_MASK_ALL)
 		|| ((region->type != GLOBAL_MEMORY) && (region->type != READONLY_MEMORY))
@@ -626,7 +474,8 @@ Std_ReturnType mpu_get_host_memory(CoreIdType core_id, AthrillAddrType addr,
 
 Std_ReturnType mpu_get_pointer(CoreIdType core_id, AthrillAddrType addr, uint8 **data)
 {
-	MpuAddressRegionType *region = search_region(core_id, addr, 1U);
+	MpuAddressMapType *map = &mpu_address_map;
+	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, write_hint), addr, 1U, "search_region");
 	if (region == NULL) {
 		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
 		return STD_E_SEGV;

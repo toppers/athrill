@@ -8,6 +8,7 @@
 
 extern "C" {
 #include "cpuemu_ops.h"
+#include "mpu.h"
 #include "option/option.h"
 }
 
@@ -36,8 +37,12 @@ public:
 	static void set_terminate_machine(AthrillMachine *machine);
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	static AthrillMachine &current();
+	CpuType &cpu() { return cpu_storage; }
+	MpuAddressMapType &mpu() { return mpu_storage; }
 #else
 	static AthrillMachine &current() { return process_machine; }
+	CpuType &cpu() { return virtual_cpu; }
+	MpuAddressMapType &mpu() { return mpu_address_map; }
 #endif
 
 	AthrillMachine(const AthrillMachine &) = delete;
@@ -58,6 +63,10 @@ private:
 	AthrillMachine() = default;
 	~AthrillMachine() = default;
 	static AthrillMachine process_machine;
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	alignas(128) CpuType cpu_storage{};
+	alignas(128) MpuAddressMapType mpu_storage{};
+#endif
 
 	const CmdOptionType *options = nullptr;
 	uint8 *hakoniwa_elf_data = nullptr;

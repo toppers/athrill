@@ -16,6 +16,14 @@ typedef struct {
 	std_bool (*halt_ready)(CoreIdType core_id);
 } AthrillIdleSpinHaltTargetOps;
 
+typedef struct {
+	const AthrillIdleSpinHaltTargetOps *ops;
+	AthrillAddrType idle_pc;
+	std_bool spin_halt;
+} AthrillIdleSpinHaltState;
+
+std_bool athrill_idle_spin_halt_can_spin(const AthrillIdleSpinHaltState *state, CoreIdType id, AthrillAddrType pc);
+
 void athrill_idle_spin_halt_register_target(const AthrillIdleSpinHaltTargetOps *ops);
 void athrill_idle_spin_halt_init(void);
 
