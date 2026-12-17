@@ -3,6 +3,9 @@
 
 #include <memory>
 
+#include "machine_clock.h"
+#include "machine_config.h"
+
 extern "C" {
 #include "cpuemu_ops.h"
 #include "option/option.h"
@@ -23,9 +26,19 @@ struct MachineError {
 
 class AthrillMachine final {
 public:
+	struct Release {
+		void operator()(AthrillMachine *machine) const;
+	};
+	using Handle = std::unique_ptr<AthrillMachine, Release>;
+
 	// The options and the data they reference must outlive the machine.
-	static std::unique_ptr<AthrillMachine> create(const CmdOptionType &options, MachineError &error);
-	~AthrillMachine();
+	static Handle create(const CmdOptionType &options, MachineError &error);
+	static void set_terminate_machine(AthrillMachine *machine);
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	static AthrillMachine &current();
+#else
+	static AthrillMachine &current() { return process_machine; }
+#endif
 
 	AthrillMachine(const AthrillMachine &) = delete;
 	AthrillMachine &operator=(const AthrillMachine &) = delete;
@@ -38,12 +51,15 @@ public:
 	void run();
 	// Reload the image and reset the CPU for Hakoniwa.
 	int reset();
+	MachineClock clock;
+	MachineConfig config;
 
 private:
-	explicit AthrillMachine(const CmdOptionType &options);
+	AthrillMachine() = default;
+	~AthrillMachine() = default;
+	static AthrillMachine process_machine;
 
-	const CmdOptionType &options;
-	MemoryAddressMapType memmap{};
+	const CmdOptionType *options = nullptr;
 	uint8 *hakoniwa_elf_data = nullptr;
 	uint64 hakoniwa_elf_size = 0;
 	MemoryAddressMapType *hakoniwa_memmap = nullptr;

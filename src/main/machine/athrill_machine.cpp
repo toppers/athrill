@@ -1,7 +1,12 @@
 #include "athrill_machine.h"
+#include "athrill_machine_thread.h"
 
 #include <atomic>
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
+#include <utility>
 
 extern "C" {
 #include "athrill_memory.h"
@@ -11,6 +16,69 @@ extern "C" {
 #include "hakoniwa/athrill_hakoniwa.h"
 
 AthrillMemHeadType athrill_mem_head = { NULL, NULL };
+
+// The C exit handlers and debugger CPU can outlive the CLI's stack frame.
+AthrillMachine AthrillMachine::process_machine;
+
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+static thread_local AthrillMachine *thread_machine;
+static std::atomic<AthrillMachine *> terminate_machine{nullptr};
+
+AthrillMachine &AthrillMachine::current()
+{
+	if (thread_machine == nullptr) {
+		std::fputs("ERROR: no Athrill machine is bound to this thread\n", stderr);
+		std::abort();
+	}
+	return *thread_machine;
+}
+#endif
+
+void *athrill_current_thread_machine(void)
+{
+	return &AthrillMachine::current();
+}
+
+void *athrill_exchange_thread_machine(void *machine)
+{
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	return std::exchange(thread_machine, static_cast<AthrillMachine *>(machine));
+#else
+	(void)machine;
+	return nullptr;
+#endif
+}
+
+void AthrillMachine::set_terminate_machine(AthrillMachine *machine)
+{
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	terminate_machine.store(machine, std::memory_order_release);
+#else
+	(void)machine;
+#endif
+}
+
+void athrill_bind_terminate_thread(void)
+{
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	thread_machine = terminate_machine.load(std::memory_order_acquire);
+#endif
+}
+
+namespace {
+class ScopedMachineBinding final {
+public:
+	explicit ScopedMachineBinding(AthrillMachine *machine)
+		: previous(athrill_exchange_thread_machine(machine)) {}
+	~ScopedMachineBinding() { (void)athrill_exchange_thread_machine(previous); }
+
+	ScopedMachineBinding(const ScopedMachineBinding &) = delete;
+	ScopedMachineBinding &operator=(const ScopedMachineBinding &) = delete;
+
+private:
+	void *previous;
+};
+}
 
 static bool claim_machine_slot()
 {
@@ -27,26 +95,29 @@ static int hakoniwa_reset_athrill()
 	return hakoniwa_machine != nullptr ? hakoniwa_machine->reset() : 1;
 }
 
-AthrillMachine::AthrillMachine(const CmdOptionType &options)
-	: options(options)
+void AthrillMachine::Release::operator()(AthrillMachine *machine) const
 {
-}
-
-AthrillMachine::~AthrillMachine()
-{
-	if (hakoniwa_machine == this) {
+	if (hakoniwa_machine == machine) {
 		hakoniwa_machine = nullptr;
 	}
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	if (thread_machine == machine) {
+		thread_machine = nullptr;
+	}
+#endif
 }
 
-std::unique_ptr<AthrillMachine> AthrillMachine::create(const CmdOptionType &options, MachineError &error)
+AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, MachineError &error)
 {
 	if (!claim_machine_slot()) {
 		error = { MachineError::Code::not_supported, 1 };
 		return nullptr;
 	}
 
-	std::unique_ptr<AthrillMachine> machine(new AthrillMachine(options));
+	Handle machine(&process_machine);
+	(void)athrill_exchange_thread_machine(machine.get());
+	machine->clock.set_end_clock(ULLONG_MAX);
+	machine->options = &options;
 	AthrillAddrType entry_addr = 0U;
 	if (options.fifocfgpath != nullptr) {
 		if (cpuemu_set_comm_fifocfg(options.fifocfgpath) != STD_E_OK) {
@@ -61,7 +132,7 @@ std::unique_ptr<AthrillMachine> AthrillMachine::create(const CmdOptionType &opti
 		}
 	}
 	if (options.memfilepath != nullptr) {
-		if (cpuemu_load_memmap(options.memfilepath, &machine->memmap) != STD_E_OK) {
+		if (cpuemu_load_memmap(options.memfilepath, &machine->config.memory_map) != STD_E_OK) {
 			error = { MachineError::Code::configuration, -1 };
 			return nullptr;
 		}
@@ -71,7 +142,7 @@ std::unique_ptr<AthrillMachine> AthrillMachine::create(const CmdOptionType &opti
 		binary_load((uint8*)options.load_file.data, 0U, options.load_file.size);
 	}
 	else {
-		if (elf_load((uint8*)options.load_file.data, options.load_file.size, &machine->memmap, &entry_addr) != STD_E_OK) {
+		if (elf_load((uint8*)options.load_file.data, options.load_file.size, &machine->config.memory_map, &entry_addr) != STD_E_OK) {
 			std::cerr << "can not load ELF file " << options.load_filepath << "\n";
 			error = { MachineError::Code::load, 1 };
 			return nullptr;
@@ -90,19 +161,22 @@ std::unique_ptr<AthrillMachine> AthrillMachine::create(const CmdOptionType &opti
 
 void AthrillMachine::start_debugger()
 {
+	ScopedMachineBinding binding(this);
 	// The legacy CPU initializer takes a void pointer but only reads options.
-	cpuemu_init(cpuemu_thread_run, const_cast<CmdOptionType *>(&options));
+	cpuemu_init(cpuemu_thread_run, const_cast<CmdOptionType *>(options));
 }
 
 MachineError AthrillMachine::start_background()
 {
+	ScopedMachineBinding binding(this);
+	const auto &options = *this->options;
 	cpuemu_init(NULL, const_cast<CmdOptionType *>(&options));
 	cpuemu_set_cpu_end_clock(options.hakoniwa_asset_name != nullptr && options.timeout == 0
-		? (uint64)-1 : options.timeout);
+		? ULLONG_MAX : options.timeout);
 	if (options.hakoniwa_asset_name != nullptr) {
 		hakoniwa_elf_data = (uint8 *)options.load_file.data;
 		hakoniwa_elf_size = options.load_file.size;
-		hakoniwa_memmap = &memmap;
+		hakoniwa_memmap = &config.memory_map;
 		hakoniwa_machine = this;
 		if (athrill_hakoniwa_initialize(options.hakoniwa_asset_name,
 				options.hakoniwa_pdudef_path, options.hakoniwa_delta_usec,
@@ -116,11 +190,13 @@ MachineError AthrillMachine::start_background()
 
 void AthrillMachine::run()
 {
+	ScopedMachineBinding binding(this);
 	(void)cpuemu_thread_run(NULL);
 }
 
 int AthrillMachine::reset()
 {
+	ScopedMachineBinding binding(this);
 	if (hakoniwa_memmap == nullptr || elf_reload(hakoniwa_elf_data, hakoniwa_elf_size, hakoniwa_memmap) != STD_E_OK) {
 		return 1;
 	}

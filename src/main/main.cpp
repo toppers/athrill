@@ -134,6 +134,8 @@ retry:
  */
 int main(int argc, const char *argv[])
 {
+	// Register the handle's destructor before any machine exit callbacks.
+	static AthrillMachine::Handle machine;
 	CmdOptionType *opt;
 	for (int i = 1; i < argc; i++) {
 		if ((strcmp(argv[i], "--hakoniwa") == 0
@@ -189,10 +191,11 @@ int main(int argc, const char *argv[])
 		return 1;
 	}
 	MachineError error;
-	auto machine = AthrillMachine::create(*opt, error);
+	machine = AthrillMachine::create(*opt, error);
 	if (machine == nullptr) {
 		return error.exit_status;
 	}
+	AthrillMachine::set_terminate_machine(machine.get());
 
 	if (opt->is_interaction == TRUE) {
 #ifdef ATHRILL_ENABLE_GDB_RSP

@@ -4,6 +4,10 @@ enable_language(CXX)
 
 option(ATHRILL_ENABLE_HAKONIWA "Enable Hakoniwa lockstep asset support" OFF)
 option(ATHRILL_ENABLE_GDB_RSP "Enable the GDB remote serial protocol server (target must provide register access)" OFF)
+option(ATHRILL_ENABLE_MULTI_INSTANCE "Use thread-local machine bindings" OFF)
+if(ATHRILL_ENABLE_MULTI_INSTANCE)
+    add_compile_definitions(ATHRILL_ENABLE_MULTI_INSTANCE)
+endif()
 
 set(ATHRILL_ADDRESS_WIDTH "32" CACHE STRING "Athrill bus address width (32 or 64)")
 set_property(CACHE ATHRILL_ADDRESS_WIDTH PROPERTY STRINGS 32 64)

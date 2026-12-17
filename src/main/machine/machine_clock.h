@@ -1,0 +1,33 @@
+#ifndef ATHRILL_MACHINE_CLOCK_H
+#define ATHRILL_MACHINE_CLOCK_H
+
+#include <chrono>
+
+extern "C" {
+#include "cpu.h"
+#include "std_device_ops.h"
+}
+
+class alignas(128) MachineClock final {
+public:
+	std_bool run_batch();
+	void start_timing() { real_time_start = std::chrono::steady_clock::now(); }
+	void pace_real_time(uint64 clock);
+	void report_progress(uint64 clock);
+	uint64 get_end_clock() const { return end_clock; }
+	void set_end_clock(uint64 clock) { end_clock = clock; }
+
+	DeviceClockType device_clock{};
+	AthrillAddrType entry_addr = 0U;
+	uint32 max_batch_clocks = 0U;
+	uint32 real_time = 0U;
+	uint32 progress_msec = 0U;
+
+private:
+	uint64 end_clock = 0U;
+	std::chrono::steady_clock::time_point real_time_start{};
+	uint64 real_time_next_clock = 0U;
+	uint64 progress_next_clock = 0U;
+};
+
+#endif

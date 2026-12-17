@@ -23,10 +23,5 @@ extern void dbg_notify_cpu_clock_supply_start(const TargetCoreType *core);
 extern void dbg_notify_cpu_clock_supply_end(const TargetCoreType *core, const DbgCpuCallbackFuncEnableType *enable_dbg);
 extern void dbg_cpu_callback_set_gdb_mode(std_bool enabled);
 
-extern std_bool private_cpuemu_is_cui_mode;
-
-static inline std_bool cpuemu_cui_mode(void)
-{
-	return private_cpuemu_is_cui_mode;
-}
+extern std_bool cpuemu_cui_mode(void);
 #endif /* _DBG_CPU_CALLBACK_H_ */

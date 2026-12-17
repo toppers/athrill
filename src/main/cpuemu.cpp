@@ -6,6 +6,7 @@
 #include <string.h>
 #include <thread>
 
+#include "machine/athrill_machine.h"
 #include "console_input.h"
 #include "console_input_buffer.h"
 #include "target_console_input.h"
@@ -37,11 +38,7 @@ extern "C" {
 #include "athrill_idle_spin_halt.h"
 }
 
-static DeviceClockType cpuemu_dev_clock;
-std_bool private_cpuemu_is_cui_mode = FALSE;
-static uint64 cpuemu_cpu_end_clock = -1LLU;
-static AthrillAddrType cpuemu_cpu_entry_addr = 0U;
-static void cpuemu_env_parse_devcfg_string(TokenStringType* strp);
+static void parse_devcfg_environment(TokenStringType *strp);
 
 Std_ReturnType cpuemu_symbol_set(void)
 {
@@ -106,6 +103,8 @@ int cpu_config_get_core_id_num(void)
 
 void cpuemu_init(void *(*cpu_run)(void *), void *opt)
 {
+	auto &machine = AthrillMachine::current();
+	auto &device_clock = machine.clock.device_clock;
 	CmdOptionType *copt = (CmdOptionType*)opt;
 	CoreIdType i;
 	dbg_log_init((char*)"./log.txt");
@@ -115,7 +114,7 @@ void cpuemu_init(void *(*cpu_run)(void *), void *opt)
 	else {
 		virtual_cpu.core_id_num = CPU_CONFIG_CORE_NUM;
 	}
-	osdep_elaps_reset(&cpuemu_dev_clock);
+	osdep_elaps_reset(&device_clock);
 
 	cpu_init();
 	athrill_idle_spin_halt_init();
@@ -123,18 +122,18 @@ void cpuemu_init(void *(*cpu_run)(void *), void *opt)
 		std::cerr << "ERROR: host-function initialisation failed\n";
 		exit(1);
 	}
-	device_init(&virtual_cpu, &cpuemu_dev_clock);
+	device_init(&virtual_cpu, &device_clock);
 	cputhr_control_init();
 	cpuctrl_init();
 	if (cpu_run != NULL) {
-		private_cpuemu_is_cui_mode = TRUE;
+		machine.config.is_cui_mode = TRUE;
 		for (i = 0; i < cpu_config_get_core_id_num(); i++) {
 			dbg_cpu_debug_mode_set(i, TRUE);
 		}
 		cputhr_control_start(cpu_run);
 	}
 	else {
-		private_cpuemu_is_cui_mode = FALSE;
+		machine.config.is_cui_mode = FALSE;
 	}
 #ifdef EXDEV_ENABLE
 	device_init_athrill_device();
@@ -144,38 +143,39 @@ void cpuemu_init(void *(*cpu_run)(void *), void *opt)
 
 uint64 cpuemu_get_cpu_end_clock(void)
 {
-	return cpuemu_cpu_end_clock;
+	return AthrillMachine::current().clock.get_end_clock();
 }
 void cpuemu_set_cpu_end_clock(uint64 clock)
 {
-	cpuemu_cpu_end_clock = clock;
-	return;
+	AthrillMachine::current().clock.set_end_clock(clock);
 }
 
 void cpuemu_set_entry_addr(AthrillAddrType entry_addr)
 {
-	cpuemu_cpu_entry_addr = entry_addr;
-	return;
+	AthrillMachine::current().clock.entry_addr = entry_addr;
 }
 
 void cpuemu_reset(void)
 {
-	osdep_elaps_reset(&cpuemu_dev_clock);
+	auto &clock = AthrillMachine::current().clock;
+	auto &device_clock = clock.device_clock;
+	osdep_elaps_reset(&device_clock);
 	console_input_reset();
 	cpu_init();
-	device_reset(&virtual_cpu, &cpuemu_dev_clock);
+	device_reset(&virtual_cpu, &device_clock);
 	for (CoreIdType i = 0; i < virtual_cpu.core_id_num; i++) {
-		cpu_set_core_pc(i, cpuemu_cpu_entry_addr);
+		cpu_set_core_pc(i, clock.entry_addr);
 	}
 }
 
 void cpuemu_get_elaps(CpuEmuElapsType *elaps)
 {
+	auto &device_clock = AthrillMachine::current().clock.device_clock;
 	int core_id;
 	elaps->core_id_num = cpu_config_get_core_id_num();
-	elaps->total_clocks = cpuemu_dev_clock.clock;
-	elaps->intr_clocks = cpuemu_dev_clock.intclock;
-	osdep_elaps_copy(&cpuemu_dev_clock, elaps);
+	elaps->total_clocks = device_clock.clock;
+	elaps->intr_clocks = device_clock.intclock;
+	osdep_elaps_copy(&device_clock, elaps);
 	for (core_id = 0; core_id < elaps->core_id_num; core_id++) {
 		elaps->cpu_clocks[core_id] = virtual_cpu.cores[core_id].elaps;
 	}
@@ -184,14 +184,12 @@ void cpuemu_get_elaps(CpuEmuElapsType *elaps)
 
 void cpuemu_start_elaps(void)
 {
-	osdep_elaps_start(&cpuemu_dev_clock);
-	return;
+	osdep_elaps_start(&AthrillMachine::current().clock.device_clock);
 }
 
 void cpuemu_end_elaps(void)
 {
-	osdep_elaps_end(&cpuemu_dev_clock);
-	return;
+	osdep_elaps_end(&AthrillMachine::current().clock.device_clock);
 }
 
 uint32 cpuemu_get_retaddr(CoreIdType core_id)
@@ -211,38 +209,36 @@ void cpuemu_get_register(CoreIdType core_id, TargetCoreType *cpu)
 	return;
 }
 
-static TokenContainerType cpuemu_rom_parameter;
-
-static void cpuemu_set_debug_romdata(void)
+void MachineConfig::set_debug_romdata()
 {
 	uint32 param_num;
 	uint32 i;
 	Std_ReturnType err;
 	char *rom_variable_name;
-	static char parameter[4096];
+	char parameter[4096];
 
-	err = cpuemu_get_devcfg_value("DEBUG_ROM_DEFINE_NUM", &param_num);
+	err = get_devcfg_value("DEBUG_ROM_DEFINE_NUM", &param_num);
 	if (err != STD_E_OK) {
 		return;
 	}
 	std::cout << "rom_param_num=" << param_num << '\n';
 	for (i = 0; i < param_num; i++) {
 		snprintf(parameter, sizeof(parameter), "DEBUG_ROM_DEFINE_%d", i);
-		err = cpuemu_get_devcfg_string(parameter, &rom_variable_name);
+		err = get_devcfg_string(parameter, &rom_variable_name);
 		if (err != STD_E_OK) {
 			std::cout << "not found param=" << parameter << '\n';
 			return;
 		}
-		err = token_split_with_delimiter(&cpuemu_rom_parameter, (uint8*)rom_variable_name, strlen(rom_variable_name), '=');
+		err = token_split_with_delimiter(&rom_parameter_tokens, (uint8*)rom_variable_name, strlen(rom_variable_name), '=');
 		if (err != STD_E_OK) {
 			std::cout << "can not get param value=" << rom_variable_name << '\n';
 			return;
 		}
-		std::cout << "ROM:redefine " << cpuemu_rom_parameter.array[0].body.str.str
-			<< " = " << cpuemu_rom_parameter.array[1].body.dec.value << '\n';
+		std::cout << "ROM:redefine " << rom_parameter_tokens.array[0].body.str.str
+			<< " = " << rom_parameter_tokens.array[1].body.dec.value << '\n';
 		{
 			int ret;
-			char *gl_name = (char*)cpuemu_rom_parameter.array[0].body.str.str;
+			char *gl_name = (char*)rom_parameter_tokens.array[0].body.str.str;
 			uint32 gl_len = strlen(gl_name);
 			AthrillAddrType addr;
 			uint32 size;
@@ -259,13 +255,13 @@ static void cpuemu_set_debug_romdata(void)
 			}
 			switch (size) {
 			case 1:
-				*((uint8*)datap) = (uint8)cpuemu_rom_parameter.array[1].body.dec.value;
+				*((uint8*)datap) = (uint8)rom_parameter_tokens.array[1].body.dec.value;
 				break;
 			case 2:
-				*((uint16*)datap) = (uint16)cpuemu_rom_parameter.array[1].body.dec.value;
+				*((uint16*)datap) = (uint16)rom_parameter_tokens.array[1].body.dec.value;
 				break;
 			case 4:
-				*((uint32*)datap) = (uint32)cpuemu_rom_parameter.array[1].body.dec.value;
+				*((uint32*)datap) = (uint32)rom_parameter_tokens.array[1].body.dec.value;
 				break;
 			default:
 				std::cout << "can not set pointer because gl_size(" << gl_name << ':' << size << ") > 4\n";
@@ -276,8 +272,6 @@ static void cpuemu_set_debug_romdata(void)
 	return;
 }
 
-
-static DbgCpuCallbackFuncEnableType enable_dbg;
 
 /*
  * Batched execution (background mode, one core, targets that opt in).
@@ -294,22 +288,21 @@ static DbgCpuCallbackFuncEnableType enable_dbg;
 #ifndef ATHRILL_TARGET_BATCH_CLOCKS
 #define ATHRILL_TARGET_BATCH_CLOCKS 1U
 #endif
-static uint32 cpuemu_max_batch_clocks = ATHRILL_TARGET_BATCH_CLOCKS;
-
-static std_bool cpuemu_run_batch(uint64 end_clock)
+std_bool MachineClock::run_batch()
 {
 #if ATHRILL_TARGET_BATCH_CLOCKS > 1
-	uint64 budget = cpuemu_max_batch_clocks;
+	const uint64 remaining = end_clock - device_clock.clock;
+	uint64 budget = max_batch_clocks;
 	uint64 n;
 
-	if (cpuemu_dev_clock.min_intr_interval < budget) {
-		budget = cpuemu_dev_clock.min_intr_interval;
+	if (device_clock.min_intr_interval < budget) {
+		budget = device_clock.min_intr_interval;
 	}
-	if ((end_clock - cpuemu_dev_clock.clock) < budget) {
-		budget = end_clock - cpuemu_dev_clock.clock;
+	if (remaining < budget) {
+		budget = remaining;
 	}
 	if (budget > 1U) {
-		if ((cpu_supply_clocks(0, budget - 1U, &cpuemu_dev_clock.clock, &n) != STD_E_OK)
+		if ((cpu_supply_clocks(0, budget - 1U, &device_clock.clock, &n) != STD_E_OK)
 			&& (cpu_illegal_access(0) == FALSE)) {
 			std::cout << "CPU(pc=0x" << std::hex << cpu_get_pc(&virtual_cpu.cores[0].core) << std::dec << ") Exception!!\n";
 			fflush(stdout);
@@ -323,19 +316,20 @@ static std_bool cpuemu_run_batch(uint64 end_clock)
 	 */
 	return FALSE;
 #else
-	(void)end_clock;
 	return FALSE;
 #endif
 }
 
-static inline std_bool cpuemu_thread_run_nodbg(int core_id_num)
+static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, int core_id_num,
+	const DbgCpuCallbackFuncEnableType &)
 {
+	auto &device_clock = clock.device_clock;
 	std_bool is_halt;
 	CoreIdType i = 0;
 	Std_ReturnType err;
 
 	if (console_input_pending.load(std::memory_order_relaxed)) {
-		console_input_drain(cpuemu_dev_clock.clock);
+		console_input_drain(device_clock.clock);
 	}
 	/**
 	 * デバイス実行実行
@@ -343,9 +337,9 @@ static inline std_bool cpuemu_thread_run_nodbg(int core_id_num)
 #ifdef EXDEV_ENABLE
 	device_supply_clock_athrill_device();
 #endif /* EXDEV_ENABLE */
-	device_supply_clock(&cpuemu_dev_clock);
-	if (athrill_hakoniwa_stage(cpuemu_dev_clock.clock, virtual_cpu.cpu_freq,
-		&cpuemu_dev_clock.min_intr_interval) == FALSE) {
+	device_supply_clock(&device_clock);
+	if (athrill_hakoniwa_stage(device_clock.clock, virtual_cpu.cpu_freq,
+		&device_clock.min_intr_interval) == FALSE) {
 		return TRUE;
 	}
 
@@ -370,14 +364,16 @@ static inline std_bool cpuemu_thread_run_nodbg(int core_id_num)
 			is_halt = FALSE;
 		}
 	}
-	if ((is_halt == FALSE) && (core_id_num == 1) && (cpuemu_max_batch_clocks > 1U)) {
-		is_halt = cpuemu_run_batch(cpuemu_get_cpu_end_clock());
+	if ((is_halt == FALSE) && (core_id_num == 1) && (clock.max_batch_clocks > 1U)) {
+		is_halt = clock.run_batch();
 	}
-	cpuemu_dev_clock.is_halt = is_halt;
+	device_clock.is_halt = is_halt;
 	return is_halt;
 }
-static inline std_bool cpuemu_thread_run_dbg(int core_id_num)
+static inline std_bool cpuemu_thread_run_dbg(MachineClock &clock, int core_id_num,
+	const DbgCpuCallbackFuncEnableType &debug_options)
 {
+	auto &device_clock = clock.device_clock;
 	std_bool is_halt;
 	CoreIdType i;
 	Std_ReturnType err;
@@ -389,9 +385,9 @@ static inline std_bool cpuemu_thread_run_dbg(int core_id_num)
 #ifdef EXDEV_ENABLE
 	device_supply_clock_athrill_device();
 #endif /* EXDEV_ENABLE */
-	device_supply_clock(&cpuemu_dev_clock);
-	if (athrill_hakoniwa_stage(cpuemu_dev_clock.clock, virtual_cpu.cpu_freq,
-		&cpuemu_dev_clock.min_intr_interval) == FALSE) {
+	device_supply_clock(&device_clock);
+	if (athrill_hakoniwa_stage(device_clock.clock, virtual_cpu.cpu_freq,
+		&device_clock.min_intr_interval) == FALSE) {
 		return TRUE;
 	}
 
@@ -423,13 +419,13 @@ static inline std_bool cpuemu_thread_run_dbg(int core_id_num)
 		/**
 		 * CPU 実行完了通知
 		 */
-		dbg_notify_cpu_clock_supply_end(&virtual_cpu.cores[i].core, &enable_dbg);
+		dbg_notify_cpu_clock_supply_end(&virtual_cpu.cores[i].core, &debug_options);
 
 		if (virtual_cpu.cores[i].core.is_halt != TRUE) {
 			is_halt = FALSE;
 		}
 	}
-	cpuemu_dev_clock.is_halt = is_halt;
+	device_clock.is_halt = is_halt;
 	return is_halt;
 }
 
@@ -438,10 +434,11 @@ static inline std_bool cpuemu_thread_run_dbg(int core_id_num)
  * Optionally keep pace with wall-clock time and report the skipped clocks
  * before the main loop jumps to the next device interrupt.
  */
-static void cpuemu_sync_skipped_clock(void)
+static void cpuemu_sync_skipped_clock(const DeviceClockType &device_clock,
+	const DbgCpuCallbackFuncEnableType &debug_options)
 {
-	osdep_sync_skipped_clock(cpuemu_dev_clock.min_intr_interval,
-		virtual_cpu.cpu_freq, enable_dbg.enable_sync_time, enable_dbg.show_skip_time);
+	osdep_sync_skipped_clock(device_clock.min_intr_interval,
+		virtual_cpu.cpu_freq, debug_options.enable_sync_time, debug_options.show_skip_time);
 	return;
 }
 
@@ -453,22 +450,18 @@ static void cpuemu_sync_skipped_clock(void)
  * change; only inputs from outside (e.g. a TCP UART) arrive at other
  * simulated times.
  */
-static uint32 cpuemu_real_time;
-static uint64 cpuemu_real_time_next_clock;
-static std::chrono::steady_clock::time_point cpuemu_real_time_start;
-
-static void cpuemu_pace_real_time(uint64 clock)
+void MachineClock::pace_real_time(uint64 clock)
 {
-	if (clock < cpuemu_real_time_next_clock) {
+	if (clock < real_time_next_clock) {
 		return;
 	}
 	const uint64 simulated_usec = clock / virtual_cpu.cpu_freq;
 	const uint64 wall_usec = (uint64)std::chrono::duration_cast<std::chrono::microseconds>(
-		std::chrono::steady_clock::now() - cpuemu_real_time_start).count();
+		std::chrono::steady_clock::now() - real_time_start).count();
 	if (simulated_usec > wall_usec) {
 		std::this_thread::sleep_for(std::chrono::microseconds(simulated_usec - wall_usec));
 	}
-	cpuemu_real_time_next_clock = clock + 1000ULL * virtual_cpu.cpu_freq;
+	real_time_next_clock = clock + 1000ULL * virtual_cpu.cpu_freq;
 }
 
 /*
@@ -478,22 +471,19 @@ static void cpuemu_pace_real_time(uint64 clock)
  * the CPU loop started, for a front end to show the virtual time and the
  * real-time factor. It only writes; simulated results do not change.
  */
-static uint32 cpuemu_progress_msec;
-static uint64 cpuemu_progress_next_clock;
-
-static void cpuemu_report_progress(uint64 clock)
+void MachineClock::report_progress(uint64 clock)
 {
-	if (clock < cpuemu_progress_next_clock) {
+	if (clock < progress_next_clock) {
 		return;
 	}
 	const uint64 simulated_usec = clock / virtual_cpu.cpu_freq;
 	const uint64 wall_usec = (uint64)std::chrono::duration_cast<std::chrono::microseconds>(
-		std::chrono::steady_clock::now() - cpuemu_real_time_start).count();
+		std::chrono::steady_clock::now() - real_time_start).count();
 	fprintf(stderr, "PROGRESS clock=%llu virtual_usec=%llu wall_usec=%llu\n",
 		(unsigned long long)clock, (unsigned long long)simulated_usec, (unsigned long long)wall_usec);
 	fflush(stderr);
-	const uint64 period = (uint64)cpuemu_progress_msec * 1000ULL * virtual_cpu.cpu_freq;
-	cpuemu_progress_next_clock = clock - (clock % period) + period;
+	const uint64 period = (uint64)progress_msec * 1000ULL * virtual_cpu.cpu_freq;
+	progress_next_clock = clock - (clock % period) + period;
 }
 
 /*
@@ -508,113 +498,119 @@ static void cpuemu_exit_with_cleanup(int status)
 	exit(status);
 }
 
+template <std_bool (*step)(MachineClock &, int, const DbgCpuCallbackFuncEnableType &)>
+static void cpuemu_run(MachineClock &clock, int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options);
+
 void *cpuemu_thread_run(void* arg)
 {
-	std_bool is_halt;
 	int core_id_num = cpu_config_get_core_id_num();
-	static std_bool (*do_cpu_run) (int);
+	auto &machine = AthrillMachine::current();
+	auto &clock = machine.clock;
+	auto &device_clock = clock.device_clock;
+	auto &config = machine.config;
+	auto &debug_options = config.debug_options;
 	int core_id;
 
-	enable_dbg.enable_bt = TRUE;
-	enable_dbg.enable_ft = TRUE;
-	enable_dbg.enable_watch = TRUE;
-	enable_dbg.enable_prof = TRUE;
-	enable_dbg.enable_sync_time = FALSE;
-	enable_dbg.reset_pc = cpuemu_cpu_entry_addr;
-	cpuemu_dev_clock.enable_skip = FALSE;
+	debug_options.enable_bt = TRUE;
+	debug_options.enable_ft = TRUE;
+	debug_options.enable_watch = TRUE;
+	debug_options.enable_prof = TRUE;
+	debug_options.enable_sync_time = FALSE;
+	debug_options.reset_pc = clock.entry_addr;
+	device_clock.enable_skip = FALSE;
 
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_ENABLE_BT", &enable_dbg.enable_bt);
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_ENABLE_FT", &enable_dbg.enable_ft);
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_ENABLE_PROF", &enable_dbg.enable_prof);
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_ENABLE_WATCH", &enable_dbg.enable_watch);
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_ENABLE_SYNC_TIME", &enable_dbg.enable_sync_time);
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_SHOW_SKIP_TIME", &enable_dbg.show_skip_time);
-	(void)cpuemu_get_devcfg_value_hex("DEBUG_FUNC_RESET_PC", &enable_dbg.reset_pc);
+	(void)config.get_devcfg_value("DEBUG_FUNC_ENABLE_BT", &debug_options.enable_bt);
+	(void)config.get_devcfg_value("DEBUG_FUNC_ENABLE_FT", &debug_options.enable_ft);
+	(void)config.get_devcfg_value("DEBUG_FUNC_ENABLE_PROF", &debug_options.enable_prof);
+	(void)config.get_devcfg_value("DEBUG_FUNC_ENABLE_WATCH", &debug_options.enable_watch);
+	(void)config.get_devcfg_value("DEBUG_FUNC_ENABLE_SYNC_TIME", &debug_options.enable_sync_time);
+	(void)config.get_devcfg_value("DEBUG_FUNC_SHOW_SKIP_TIME", &debug_options.show_skip_time);
+	(void)config.get_devcfg_value_hex("DEBUG_FUNC_RESET_PC", &debug_options.reset_pc);
 	for (core_id = 0; core_id < core_id_num; core_id++) {
-		cpu_set_core_pc(core_id, enable_dbg.reset_pc);
+		cpu_set_core_pc(core_id, debug_options.reset_pc);
 	}
 
 	virtual_cpu.cpu_freq = DEFAULT_CPU_FREQ; /* 100MHz */
-	(void)cpuemu_get_devcfg_value("DEVICE_CPU_FREQ", &virtual_cpu.cpu_freq);
+	(void)config.get_devcfg_value("DEVICE_CPU_FREQ", &virtual_cpu.cpu_freq);
 
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_ENABLE_SKIP_CLOCK", (uint32*)&cpuemu_dev_clock.enable_skip);
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_REAL_TIME", &cpuemu_real_time);
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_PROGRESS_MSEC", &cpuemu_progress_msec);
+	(void)config.get_devcfg_value("DEBUG_FUNC_ENABLE_SKIP_CLOCK", (uint32*)&device_clock.enable_skip);
+	(void)config.get_devcfg_value("DEBUG_FUNC_REAL_TIME", &clock.real_time);
+	(void)config.get_devcfg_value("DEBUG_FUNC_PROGRESS_MSEC", &clock.progress_msec);
 	/* 1 = one device tick per clock (the reference behaviour for comparisons). */
-	(void)cpuemu_get_devcfg_value("DEBUG_FUNC_MAX_BATCH_CLOCKS", &cpuemu_max_batch_clocks);
-	if ((cpuemu_max_batch_clocks == 0U) || (cpuemu_max_batch_clocks > ATHRILL_TARGET_BATCH_CLOCKS)) {
-		cpuemu_max_batch_clocks = ATHRILL_TARGET_BATCH_CLOCKS;
+	(void)config.get_devcfg_value("DEBUG_FUNC_MAX_BATCH_CLOCKS", &clock.max_batch_clocks);
+	if ((clock.max_batch_clocks == 0U) || (clock.max_batch_clocks > ATHRILL_TARGET_BATCH_CLOCKS)) {
+		clock.max_batch_clocks = ATHRILL_TARGET_BATCH_CLOCKS;
 	}
-	cpuemu_set_debug_romdata();
-
-	if (cpuemu_cui_mode() == TRUE) {
-		do_cpu_run = cpuemu_thread_run_dbg;
-	}
-	else {
-		do_cpu_run = cpuemu_thread_run_nodbg;
-	}
-	uint64 end_clock = cpuemu_get_cpu_end_clock();
-	uint64 *clockp = &cpuemu_dev_clock.clock;
-	std_bool enable_skip = cpuemu_dev_clock.enable_skip;
+	config.set_debug_romdata();
 
 	/*
 	 * SIGTERM is handled here, between two steps, so that the external
 	 * devices are never cleaned up while this loop is still using them.
 	 */
 	osdep_terminate_from_main_loop();
-	if (do_cpu_run == cpuemu_thread_run_nodbg) {
+	if (config.is_cui_mode == FALSE) {
 		uint32 console_stdin = 1U;
 
-		(void)cpuemu_get_devcfg_value("DEVICE_CONFIG_CONSOLE_STDIN", &console_stdin);
+		(void)config.get_devcfg_value("DEVICE_CONFIG_CONSOLE_STDIN", &console_stdin);
 		if ((console_stdin != 0U) && (target_console_input_supported() == TRUE)) {
 			console_input_start();
 		}
 	}
-	cpuemu_real_time_start = std::chrono::steady_clock::now();
+	if (config.is_cui_mode == TRUE) {
+		cpuemu_run<cpuemu_thread_run_dbg>(clock, core_id_num, debug_options);
+	}
+	else {
+		cpuemu_run<cpuemu_thread_run_nodbg>(clock, core_id_num, debug_options);
+	}
+	return NULL;
+}
+
+template <std_bool (*step)(MachineClock &, int, const DbgCpuCallbackFuncEnableType &)>
+static void cpuemu_run(MachineClock &clock, int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options)
+{
+	auto &device_clock = clock.device_clock;
+	const uint64 end_clock = clock.get_end_clock();
+	uint64 *clockp = &device_clock.clock;
+	const std_bool enable_skip = device_clock.enable_skip;
+
+	clock.start_timing();
 	while (TRUE) {
 		if ((*clockp)>= end_clock) {
 			osdep_console_input_restore();
 			dbg_log_sync();
 			athrill_hakoniwa_finalize();
-			std::cout << "EXIT for timeout(" << cpuemu_dev_clock.clock << ").\n";
+			std::cout << "EXIT for timeout(" << device_clock.clock << ").\n";
 			fflush(stdout);
 			cpuemu_exit_with_cleanup(1);
 		}
 		osdep_handle_terminate_request();
-		is_halt = do_cpu_run(core_id_num);
+		const std_bool is_halt = step(clock, core_id_num, debug_options);
 
 		if ((enable_skip == TRUE) && (is_halt == TRUE)
-				&& (cpuemu_dev_clock.can_skip_clock == TRUE)
-				&& (cpuemu_dev_clock.min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL)) {
+				&& (device_clock.can_skip_clock == TRUE)
+				&& (device_clock.min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL)) {
 			/*
 			 * CPU is halted: jump to the next device interrupt.
 			 */
-			cpuemu_sync_skipped_clock();
-			cpuemu_dev_clock.clock += cpuemu_dev_clock.min_intr_interval;
+			cpuemu_sync_skipped_clock(device_clock, debug_options);
+			device_clock.clock += device_clock.min_intr_interval;
 		}
 		else {
-			cpuemu_dev_clock.clock += 1U;
+			device_clock.clock += 1U;
 		}
-		if (cpuemu_real_time != 0U) {
-			cpuemu_pace_real_time(cpuemu_dev_clock.clock);
+		if (clock.real_time != 0U) {
+			clock.pace_real_time(device_clock.clock);
 		}
-		if (cpuemu_progress_msec != 0U) {
-			cpuemu_report_progress(cpuemu_dev_clock.clock);
+		if (clock.progress_msec != 0U) {
+			clock.report_progress(device_clock.clock);
 		}
 	}
-	return NULL;
 }
 
-uint64 cpuemu_get_clock(void) { return cpuemu_dev_clock.clock; }
+uint64 cpuemu_get_clock(void) { return AthrillMachine::current().clock.device_clock.clock; }
 uint32 cpuemu_get_cpu_frequency(void) { return virtual_cpu.cpu_freq; }
 
 
-
-typedef struct {
-	TokenStringType	folder_path;
-	TokenStringType rx_path;
-	TokenStringType tx_path;
-} CpuEmuFifoFileType;
 
 static const TokenStringType fifo_tx_string = {
 		2,
@@ -626,10 +622,7 @@ static const TokenStringType fifo_rx_string = {
 };
 
 
-static CpuEmuFifoFileType cpuemu_fifo_file;
-static FileType cpuemu_fifocfg;
-
-static Std_ReturnType parse_fifopath(char *buffer, uint32 len)
+Std_ReturnType MachineConfig::parse_fifopath(char *buffer, uint32 len)
 {
 	Std_ReturnType err;
 	TokenContainerType token_container;
@@ -650,23 +643,23 @@ static Std_ReturnType parse_fifopath(char *buffer, uint32 len)
 	}
 
 	if (token_strcmp(&fifo_tx_string, &token_container.array[0].body.str) == TRUE) {
-		if (cpuemu_fifo_file.tx_path.len > 0) {
+		if (fifo_paths.tx_path.len > 0) {
 			std::cout << "ERROR: INVALID parameter number of TX >= 2\n";
 			return STD_E_INVALID;
 		}
-		cpuemu_fifo_file.tx_path = cpuemu_fifo_file.folder_path;
-		if (token_merge(&cpuemu_fifo_file.tx_path, &token_container.array[1].body.str) == FALSE) {
+		fifo_paths.tx_path = fifo_paths.folder_path;
+		if (token_merge(&fifo_paths.tx_path, &token_container.array[1].body.str) == FALSE) {
 			std::cout << "ERROR: INVALID filename is too long: " << token_container.array[1].body.str.str << '\n';
 			return STD_E_INVALID;
 		}
 	}
 	else if (token_strcmp(&fifo_rx_string, &token_container.array[0].body.str) == TRUE) {
-		if (cpuemu_fifo_file.rx_path.len > 0) {
+		if (fifo_paths.rx_path.len > 0) {
 			std::cout << "ERROR: INVALID parameter number of RX >= 2\n";
 			return STD_E_INVALID;
 		}
-		cpuemu_fifo_file.rx_path = cpuemu_fifo_file.folder_path;
-		if (token_merge(&cpuemu_fifo_file.rx_path, &token_container.array[1].body.str) == FALSE) {
+		fifo_paths.rx_path = fifo_paths.folder_path;
+		if (token_merge(&fifo_paths.rx_path, &token_container.array[1].body.str) == FALSE) {
 			std::cout << "ERROR: INVALID filename is too long: " << token_container.array[1].body.str.str << '\n';
 			return STD_E_INVALID;
 		}
@@ -684,32 +677,32 @@ errdone:
  * ・tx fifo ファイル配置パス
  * ・rx fifo ファイル配置パス
  */
-Std_ReturnType cpuemu_set_comm_fifocfg(const char* fifocfg)
+Std_ReturnType MachineConfig::set_comm_fifocfg(const char* fifocfg)
 {
 	uint32 len;
 	Std_ReturnType err;
 	char buffer[4096];
 	std_bool ret;
 
-	ret = token_string_set(&cpuemu_fifocfg.filepath, fifocfg);
+	ret = token_string_set(&fifo_config_file.filepath, fifocfg);
 	if (ret == FALSE) {
 		return STD_E_INVALID;
 	}
 
-	ret = file_ropen(&cpuemu_fifocfg);
+	ret = file_ropen(&fifo_config_file);
 	if (ret == FALSE) {
 		return STD_E_NOENT;
 	}
 
 	//fifoファイル配置フォルダパス
 	len = file_get_parent_folder_pathlen(fifocfg);
-	memcpy(cpuemu_fifo_file.folder_path.str, fifocfg, len);
-	cpuemu_fifo_file.folder_path.str[len] = '\0';
-	cpuemu_fifo_file.folder_path.len = len;
+	memcpy(fifo_paths.folder_path.str, fifocfg, len);
+	fifo_paths.folder_path.str[len] = '\0';
+	fifo_paths.folder_path.len = len;
 
 	err = STD_E_INVALID;
 	//fifo ファイル配置パス取得(1回目)
-	len = file_getline(&cpuemu_fifocfg, buffer, 4096);
+	len = file_getline(&fifo_config_file, buffer, 4096);
 	if (len > 0) {
 		err = parse_fifopath(buffer, len);
 		if (err != STD_E_OK) {
@@ -722,7 +715,7 @@ Std_ReturnType cpuemu_set_comm_fifocfg(const char* fifocfg)
 	}
 
 	//fifo ファイル配置パス取得(2回目)
-	len = file_getline(&cpuemu_fifocfg, buffer, 4096);
+	len = file_getline(&fifo_config_file, buffer, 4096);
 	if (len > 0) {
 		err = parse_fifopath(buffer, len);
 		if (err != STD_E_OK) {
@@ -735,126 +728,107 @@ Std_ReturnType cpuemu_set_comm_fifocfg(const char* fifocfg)
 	}
 
 	err = STD_E_INVALID;
-	if (file_exist(cpuemu_get_comm_rx_fifo()) == FALSE) {
-		std::cout << "ERROR: can not found fifo file " << cpuemu_get_comm_rx_fifo() << "...\n";
+	if (file_exist(get_comm_rx_fifo()) == FALSE) {
+		std::cout << "ERROR: can not found fifo file " << get_comm_rx_fifo() << "...\n";
 		goto errdone;
 	}
-	if (file_exist(cpuemu_get_comm_tx_fifo()) == FALSE) {
-		std::cout << "ERROR: can not found fifo file " << cpuemu_get_comm_rx_fifo() << "...\n";
+	if (file_exist(get_comm_tx_fifo()) == FALSE) {
+		std::cout << "ERROR: can not found fifo file " << get_comm_rx_fifo() << "...\n";
 		goto errdone;
 	}
 
-	std::cout << "RX fifo:" << cpuemu_get_comm_rx_fifo() << '\n';
-	std::cout << "TX fifo:" << cpuemu_get_comm_tx_fifo() << '\n';
+	std::cout << "RX fifo:" << get_comm_rx_fifo() << '\n';
+	std::cout << "TX fifo:" << get_comm_tx_fifo() << '\n';
 
-	file_close(&cpuemu_fifocfg);
+	file_close(&fifo_config_file);
 	return STD_E_OK;
 errdone:
-	cpuemu_fifo_file.tx_path.len = 0;
-	cpuemu_fifo_file.rx_path.len = 0;
-	file_close(&cpuemu_fifocfg);
+	fifo_paths.tx_path.len = 0;
+	fifo_paths.rx_path.len = 0;
+	file_close(&fifo_config_file);
 	return err;
 }
 
-const char* cpuemu_get_comm_rx_fifo(void)
+const char* MachineConfig::get_comm_rx_fifo()
 {
-	if (cpuemu_fifo_file.rx_path.len > 0) {
-		return (const char*)cpuemu_fifo_file.rx_path.str;
+	if (fifo_paths.rx_path.len > 0) {
+		return (const char*)fifo_paths.rx_path.str;
 	}
 	else {
 		return NULL;
 	}
 }
 
-const char* cpuemu_get_comm_tx_fifo(void)
+const char* MachineConfig::get_comm_tx_fifo()
 {
-	if (cpuemu_fifo_file.tx_path.len > 0) {
-		return (const char*)cpuemu_fifo_file.tx_path.str;
+	if (fifo_paths.tx_path.len > 0) {
+		return (const char*)fifo_paths.tx_path.str;
 	}
 	else {
 		return NULL;
 	}
 }
 
-#define CPUEMU_DEVCFG_PARAM_MAXNUM	128
-typedef struct {
-	uint32			param_num;
-	struct {
-		TokenValueType	key;
-		TokenValueType	value;
-		TokenValueType	second_value;
-		uint32			value_num;
-	} param[CPUEMU_DEVCFG_PARAM_MAXNUM];
-} CpuEmuDevCfgType;
-
-static CpuEmuDevCfgType cpuemu_devcfg;
-static char dvcfg_buffer[4096];
-static TokenContainerType devcfg_token_container;
-static FileType devcfg_file;
-
-Std_ReturnType cpuemu_load_devcfg(const char *path)
+Std_ReturnType MachineConfig::load_devcfg(const char *path)
 {
 	Std_ReturnType err = STD_E_OK;
 	uint32 len;
 	std_bool ret;
 
-	cpuemu_devcfg.param_num = 0;
+	device_parameters.param_num = 0;
 
-	ret = token_string_set(&devcfg_file.filepath, path);
+	ret = token_string_set(&device_config_file.filepath, path);
 	if (ret == FALSE) {
 		return STD_E_INVALID;
 	}
-	ret = file_ropen(&devcfg_file);
+	ret = file_ropen(&device_config_file);
 	if (ret == FALSE) {
 		return STD_E_NOENT;
 	}
 	while (TRUE) {
 		err = STD_E_INVALID;
 
-		len = file_getline(&devcfg_file, dvcfg_buffer, 4096);
+		len = file_getline(&device_config_file, device_config_buffer, 4096);
 		if (len <= 0) {
 			break;
 		}
 
-		err = token_split(&devcfg_token_container, (uint8*)dvcfg_buffer, len);
+		err = token_split(&device_config_tokens, (uint8*)device_config_buffer, len);
 		if (err != STD_E_OK) {
 			std::cout << "ERROR: can not parse data on " << path << "...\n";
 			goto errdone;
 		}
-		if ((devcfg_token_container.num != 2)
-			&& !((devcfg_token_container.num == 3)
-				&& (strcmp((char *)devcfg_token_container.array[0].body.str.str,
+		if ((device_config_tokens.num != 2)
+			&& !((device_config_tokens.num == 3)
+				&& (strcmp((char *)device_config_tokens.array[0].body.str.str,
 					"DEVICE_CONFIG_HOST_FUNCTION") == 0))) {
-			std::cout << "ERROR: the token is invalid " << dvcfg_buffer << " on " << path << "...\n";
+			std::cout << "ERROR: the token is invalid " << device_config_buffer << " on " << path << "...\n";
 			err = STD_E_INVALID;	/* token_split() set err to STD_E_OK */
 			goto errdone;
 		}
-		if (cpuemu_devcfg.param_num >= CPUEMU_DEVCFG_PARAM_MAXNUM) {
+		if (device_parameters.param_num >= (sizeof(device_parameters.param) / sizeof(device_parameters.param[0]))) {
 			std::cout << "ERROR: too many device parameters on " << path << "...\n";
 			err = STD_E_INVALID;
 			goto errdone;
 		}
-		cpuemu_devcfg.param[cpuemu_devcfg.param_num].key = devcfg_token_container.array[0];
-		cpuemu_devcfg.param[cpuemu_devcfg.param_num].value = devcfg_token_container.array[1];
-		cpuemu_devcfg.param[cpuemu_devcfg.param_num].value_num = devcfg_token_container.num - 1U;
-		if (devcfg_token_container.num == 3) {
-			cpuemu_devcfg.param[cpuemu_devcfg.param_num].second_value = devcfg_token_container.array[2];
+		device_parameters.param[device_parameters.param_num].key = device_config_tokens.array[0];
+		device_parameters.param[device_parameters.param_num].value = device_config_tokens.array[1];
+		device_parameters.param[device_parameters.param_num].value_num = device_config_tokens.num - 1U;
+		if (device_config_tokens.num == 3) {
+			device_parameters.param[device_parameters.param_num].second_value = device_config_tokens.array[2];
 		}
-		cpuemu_devcfg.param_num++;
-		//printf("param=%s\n", devcfg_token_container.array[0].body.str.str);
-		//printf("value=%s\n", devcfg_token_container.array[1].body.str.str);
+		device_parameters.param_num++;
+		//printf("param=%s\n", device_config_tokens.array[0].body.str.str);
+		//printf("value=%s\n", device_config_tokens.array[1].body.str.str);
 	}
 
-	file_close(&devcfg_file);
+	file_close(&device_config_file);
 	return STD_E_OK;
 errdone:
-	file_close(&devcfg_file);
+	file_close(&device_config_file);
 	return err;
 }
 
-static FileType memcfg_file;
-static char memcfg_buffer[4096];
-static TokenContainerType memcfg_token_container;
 static void analize_memmap_arguments(const TokenContainerType *token, const MemoryAddressMapType *map, MemoryAddressType *memp)
 {
 	int i;
@@ -873,7 +847,7 @@ static void analize_memmap_arguments(const TokenContainerType *token, const Memo
 	}
 	return;
 }
-Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
+Std_ReturnType MachineConfig::load_memmap(const char *path, MemoryAddressMapType *map)
 {
 	Std_ReturnType err = STD_E_OK;
 	uint32 len;
@@ -887,23 +861,23 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 	map->rom = NULL;
 	map->dev = NULL;
 
-	ret = token_string_set(&memcfg_file.filepath, path);
+	ret = token_string_set(&memory_config_file.filepath, path);
 	if (ret == FALSE) {
 		return STD_E_INVALID;
 	}
-	ret = file_ropen(&memcfg_file);
+	ret = file_ropen(&memory_config_file);
 	if (ret == FALSE) {
 		return STD_E_NOENT;
 	}
 	while (TRUE) {
 		err = STD_E_INVALID;
 
-		len = file_getline(&memcfg_file, memcfg_buffer, 4096);
+		len = file_getline(&memory_config_file, memory_config_buffer, 4096);
 		if (len <= 0) {
 			break;
 		}
 
-		err = token_split(&memcfg_token_container, (uint8*)memcfg_buffer, len);
+		err = token_split(&memory_config_tokens, (uint8*)memory_config_buffer, len);
 		if (err != STD_E_OK) {
 			std::cout << "ERROR: can not parse data on " << path << "...\n";
 			goto errdone;
@@ -912,36 +886,36 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 		 * <memtype>, <startaddr>, <size> [, [opt]+ ]
 		 * opt = {V|X}, V= load from virtual address, X = executable region
 		 */
-		if ((memcfg_token_container.num != 3) && (memcfg_token_container.num != 4)) {
-			std::cout << "ERROR: the token is invalid " << memcfg_buffer << " on " << path << "...\n";
+		if ((memory_config_tokens.num != 3) && (memory_config_tokens.num != 4)) {
+			std::cout << "ERROR: the token is invalid " << memory_config_buffer << " on " << path << "...\n";
 			err = STD_E_INVALID;	/* token_split() set err to STD_E_OK */
 			goto errdone;
 		}
-		if (!strcmp("ROM", (char*)memcfg_token_container.array[0].body.str.str)) {
+		if (!strcmp("ROM", (char*)memory_config_tokens.array[0].body.str.str)) {
 			std::cout << "ROM";
 			map->rom_num++;
 			map->rom = (MemoryAddressType*)realloc(map->rom, map->rom_num * sizeof(MemoryAddressType));
 			ASSERT(map->rom != NULL);
 			memp = &map->rom[map->rom_num - 1];
 			memp->type = MemoryAddressImplType_ROM;
-			memp->size = memcfg_token_container.array[2].body.dec.value;
+			memp->size = memory_config_tokens.array[2].body.dec.value;
 			memp->mmap_addr = NULL;
-			analize_memmap_arguments(&memcfg_token_container, map, memp);
+			analize_memmap_arguments(&memory_config_tokens, map, memp);
 		}
-		else if (!strcmp("RAM", (char*)memcfg_token_container.array[0].body.str.str)) {
+		else if (!strcmp("RAM", (char*)memory_config_tokens.array[0].body.str.str)) {
 			std::cout << "RAM";
 			map->ram_num++;
 			map->ram = (MemoryAddressType*)realloc(map->ram, map->ram_num * sizeof(MemoryAddressType));
 			ASSERT(map->ram != NULL);
 			memp = &map->ram[map->ram_num - 1];
 			memp->type = MemoryAddressImplType_RAM;
-			memp->size = memcfg_token_container.array[2].body.dec.value;
+			memp->size = memory_config_tokens.array[2].body.dec.value;
 			memp->mmap_addr = NULL;
-			analize_memmap_arguments(&memcfg_token_container, map, memp);
+			analize_memmap_arguments(&memory_config_tokens, map, memp);
 		}
-		else if (!strcmp("MMAP", (char*)memcfg_token_container.array[0].body.str.str)) {
+		else if (!strcmp("MMAP", (char*)memory_config_tokens.array[0].body.str.str)) {
 			if (osdep_supports_mapped_memory() == FALSE) {
-				std::cout << "WARNING: unknown memory type=" << (char*)memcfg_token_container.array[0].body.str.str << '\n';
+				std::cout << "WARNING: unknown memory type=" << (char*)memory_config_tokens.array[0].body.str.str << '\n';
 				continue;
 			}
 			map->ram_num++;
@@ -954,8 +928,8 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 				OsdepMappedFile mapped_file;
 				AthrillDeviceMmapInfoType info;
 
-				cpuemu_env_parse_devcfg_string(&memcfg_token_container.array[2].body.str);
-				filepath = (char*)memcfg_token_container.array[2].body.str.str;
+				parse_devcfg_environment(&memory_config_tokens.array[2].body.str);
+				filepath = (char*)memory_config_tokens.array[2].body.str.str;
 				//printf("mmap path=%s\n", filepath);
 				err = osdep_open_mapped_file(filepath, &mapped_file);
 				if (err != STD_E_OK) {
@@ -970,9 +944,9 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 				ASSERT(err == STD_E_OK);
 				memp->mmap_addr = mapped_file.address;
 				std::cout << "MMAP(" << filepath << " filesize=" << mapped_file.file_size << ')';
-				analize_memmap_arguments(&memcfg_token_container, map, memp);
+				analize_memmap_arguments(&memory_config_tokens, map, memp);
 				info.fd = mapped_file.fd;
-				info.addr = CAST_UINT32_TO_ADDR(memcfg_token_container.array[1].body.hex.value);
+				info.addr = CAST_UINT32_TO_ADDR(memory_config_tokens.array[1].body.hex.value);
 #if defined(EXDEV_ENABLE) && defined(OS_LINUX)
 				/* athrill_device.c is built only with EXDEV_ENABLE and defines this only for OS_LINUX. */
 				athrill_device_set_mmap_info(&info);
@@ -981,9 +955,9 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 #endif
 			}
 		}
-		else if (!strcmp("MALLOC", (char*)memcfg_token_container.array[0].body.str.str)) {
+		else if (!strcmp("MALLOC", (char*)memory_config_tokens.array[0].body.str.str)) {
 			if (osdep_supports_mapped_memory() == FALSE) {
-				std::cout << "WARNING: unknown memory type=" << (char*)memcfg_token_container.array[0].body.str.str << '\n';
+				std::cout << "WARNING: unknown memory type=" << (char*)memory_config_tokens.array[0].body.str.str << '\n';
 				continue;
 			}
 			map->ram_num++;
@@ -991,20 +965,20 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 			ASSERT(map->ram != NULL);
 			memp = &map->ram[map->ram_num - 1];
 			memp->type = MemoryAddressImplType_MALLOC;
-			memp->size = memcfg_token_container.array[2].body.dec.value;
+			memp->size = memory_config_tokens.array[2].body.dec.value;
 			memp->mmap_addr = NULL;
 			if ((memp->size % (MPU_MALLOC_REGION_UNIT_SIZE * MPU_MALLOC_REGION_UNIT_GROUP_NUM)) != 0) {
 				err = STD_E_INVALID;
 				std::cout << "ERROR: Invalid MALLOC size(" << memp->size << "). The size must be multiples of 10MB.\n";
 				goto errdone;
 			}
-			analize_memmap_arguments(&memcfg_token_container, map, memp);
+			analize_memmap_arguments(&memory_config_tokens, map, memp);
 			std::cout << "MALLOC";
 		}
 #ifdef EXDEV_ENABLE
-		else if (!strcmp("DEV", (char*)memcfg_token_container.array[0].body.str.str)) {
+		else if (!strcmp("DEV", (char*)memory_config_tokens.array[0].body.str.str)) {
 			char error_message[512];
-			char *filepath = (char*)memcfg_token_container.array[2].body.str.str;
+			char *filepath = (char*)memory_config_tokens.array[2].body.str.str;
 			AthrillSharedLibraryHandle handle = athrill_shared_library_open(
 				filepath, error_message, sizeof(error_message));
 			AthrillExDeviceHeaderType *ext_dev_header;
@@ -1048,22 +1022,22 @@ Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
 		}
 #endif
 		else {
-			std::cout << "WARNING: unknown memory type=" << (char*)memcfg_token_container.array[0].body.str.str << '\n';
+			std::cout << "WARNING: unknown memory type=" << (char*)memory_config_tokens.array[0].body.str.str << '\n';
 			continue;
 		}
-		memp->start = (AthrillAddrType)memcfg_token_container.array[1].body.hex.value;
+		memp->start = (AthrillAddrType)memory_config_tokens.array[1].body.hex.value;
 		std::cout << " : START=0x" << std::hex << memp->start << std::dec << " SIZE=" << memp->size << '\n';
 	}
 
-	file_close(&memcfg_file);
+	file_close(&memory_config_file);
 	return STD_E_OK;
 errdone:
-	file_close(&memcfg_file);
+	file_close(&memory_config_file);
 	return err;
 }
 
 
-Std_ReturnType cpuemu_get_devcfg_value(const char* key, uint32 *value)
+Std_ReturnType MachineConfig::get_devcfg_value(const char* key, uint32 *value)
 {
 	int i;
 	TokenStringType token;
@@ -1072,20 +1046,20 @@ Std_ReturnType cpuemu_get_devcfg_value(const char* key, uint32 *value)
 	memcpy(token.str, key, token.len);
 	token.str[token.len] = '\0';
 
-	for (i = 0; i < cpuemu_devcfg.param_num; i++) {
-		if (cpuemu_devcfg.param[i].value.type != TOKEN_TYPE_VALUE_DEC) {
+	for (i = 0; i < device_parameters.param_num; i++) {
+		if (device_parameters.param[i].value.type != TOKEN_TYPE_VALUE_DEC) {
 			continue;
 		}
-		if (token_strcmp(&cpuemu_devcfg.param[i].key.body.str, &token) == FALSE) {
+		if (token_strcmp(&device_parameters.param[i].key.body.str, &token) == FALSE) {
 			continue;
 		}
-		*value = cpuemu_devcfg.param[i].value.body.dec.value;
+		*value = device_parameters.param[i].value.body.dec.value;
 		return STD_E_OK;
 	}
 	return STD_E_NOENT;
 }
 
-Std_ReturnType cpuemu_get_devcfg_value_hex(const char* key, uint32 *value)
+Std_ReturnType MachineConfig::get_devcfg_value_hex(const char* key, uint32 *value)
 {
 	int i;
 	TokenStringType token;
@@ -1094,23 +1068,23 @@ Std_ReturnType cpuemu_get_devcfg_value_hex(const char* key, uint32 *value)
 	memcpy(token.str, key, token.len);
 	token.str[token.len] = '\0';
 
-	for (i = 0; i < cpuemu_devcfg.param_num; i++) {
-		if (cpuemu_devcfg.param[i].value.type != TOKEN_TYPE_VALUE_HEX) {
+	for (i = 0; i < device_parameters.param_num; i++) {
+		if (device_parameters.param[i].value.type != TOKEN_TYPE_VALUE_HEX) {
 			continue;
 		}
-		if (token_strcmp(&cpuemu_devcfg.param[i].key.body.str, &token) == FALSE) {
+		if (token_strcmp(&device_parameters.param[i].key.body.str, &token) == FALSE) {
 			continue;
 		}
-		*value = (uint32)cpuemu_devcfg.param[i].value.body.hex.value;
+		*value = (uint32)device_parameters.param[i].value.body.hex.value;
 		return STD_E_OK;
 	}
 	return STD_E_NOENT;
 }
 
-static void cpuemu_env_parse_devcfg_string(TokenStringType* strp)
+static void parse_devcfg_environment(TokenStringType* strp)
 {
-	static char env_name[TOKEN_STRING_MAX_SIZE];
-	static char out_name[TOKEN_STRING_MAX_SIZE];
+	char env_name[TOKEN_STRING_MAX_SIZE];
+	char out_name[TOKEN_STRING_MAX_SIZE];
 	const char *start = strchr((const char*)strp->str, '{');
 	const char *end = strchr((const char*)strp->str, '}');
 	if ((start == NULL) || (end == NULL)) {
@@ -1140,7 +1114,7 @@ static void cpuemu_env_parse_devcfg_string(TokenStringType* strp)
 	return;
 }
 
-Std_ReturnType cpuemu_get_devcfg_string(const char* key, char **value)
+Std_ReturnType MachineConfig::get_devcfg_string(const char* key, char **value)
 {
 	int i;
 	TokenStringType token;
@@ -1149,22 +1123,22 @@ Std_ReturnType cpuemu_get_devcfg_string(const char* key, char **value)
 	memcpy(token.str, key, token.len);
 	token.str[token.len] = '\0';
 
-	for (i = 0; i < cpuemu_devcfg.param_num; i++) {
-		if (cpuemu_devcfg.param[i].value.type != TOKEN_TYPE_STRING) {
+	for (i = 0; i < device_parameters.param_num; i++) {
+		if (device_parameters.param[i].value.type != TOKEN_TYPE_STRING) {
 			continue;
 		}
-		if (token_strcmp(&cpuemu_devcfg.param[i].key.body.str, &token) == FALSE) {
+		if (token_strcmp(&device_parameters.param[i].key.body.str, &token) == FALSE) {
 			continue;
 		}
-		cpuemu_env_parse_devcfg_string(&cpuemu_devcfg.param[i].value.body.str);
-		*value = (char*)cpuemu_devcfg.param[i].value.body.str.str;
+		parse_devcfg_environment(&device_parameters.param[i].value.body.str);
+		*value = (char*)device_parameters.param[i].value.body.str.str;
 		std::cout << key << " = " << *value << '\n';
 		return STD_E_OK;
 	}
 	return STD_E_NOENT;
 }
 
-Std_ReturnType cpuemu_get_devcfg_string_pair_at(const char *key, uint32 occurrence,
+Std_ReturnType MachineConfig::get_devcfg_string_pair_at(const char *key, uint32 occurrence,
 	char **first, char **second)
 {
 	uint32 i;
@@ -1174,23 +1148,74 @@ Std_ReturnType cpuemu_get_devcfg_string_pair_at(const char *key, uint32 occurren
 	token.len = strlen(key);
 	memcpy(token.str, key, token.len);
 	token.str[token.len] = '\0';
-	for (i = 0U; i < cpuemu_devcfg.param_num; i++) {
-		if ((cpuemu_devcfg.param[i].value_num != 2U)
-			|| (cpuemu_devcfg.param[i].value.type != TOKEN_TYPE_STRING)
-			|| (cpuemu_devcfg.param[i].second_value.type != TOKEN_TYPE_STRING)
-			|| !token_strcmp(&cpuemu_devcfg.param[i].key.body.str, &token)) {
+	for (i = 0U; i < device_parameters.param_num; i++) {
+		if ((device_parameters.param[i].value_num != 2U)
+			|| (device_parameters.param[i].value.type != TOKEN_TYPE_STRING)
+			|| (device_parameters.param[i].second_value.type != TOKEN_TYPE_STRING)
+			|| !token_strcmp(&device_parameters.param[i].key.body.str, &token)) {
 			continue;
 		}
 		if (found++ != occurrence) {
 			continue;
 		}
-		cpuemu_env_parse_devcfg_string(&cpuemu_devcfg.param[i].value.body.str);
-		cpuemu_env_parse_devcfg_string(&cpuemu_devcfg.param[i].second_value.body.str);
-		*first = (char *)cpuemu_devcfg.param[i].value.body.str.str;
-		*second = (char *)cpuemu_devcfg.param[i].second_value.body.str.str;
+		parse_devcfg_environment(&device_parameters.param[i].value.body.str);
+		parse_devcfg_environment(&device_parameters.param[i].second_value.body.str);
+		*first = (char *)device_parameters.param[i].value.body.str.str;
+		*second = (char *)device_parameters.param[i].second_value.body.str.str;
 		return STD_E_OK;
 	}
 	return STD_E_NOENT;
+}
+
+std_bool cpuemu_cui_mode(void)
+{
+	return AthrillMachine::current().config.is_cui_mode;
+}
+
+Std_ReturnType cpuemu_set_comm_fifocfg(const char* fifocfg)
+{
+	return AthrillMachine::current().config.set_comm_fifocfg(fifocfg);
+}
+
+const char* cpuemu_get_comm_rx_fifo(void)
+{
+	return AthrillMachine::current().config.get_comm_rx_fifo();
+}
+
+const char* cpuemu_get_comm_tx_fifo(void)
+{
+	return AthrillMachine::current().config.get_comm_tx_fifo();
+}
+
+Std_ReturnType cpuemu_load_devcfg(const char *path)
+{
+	return AthrillMachine::current().config.load_devcfg(path);
+}
+
+Std_ReturnType cpuemu_load_memmap(const char *path, MemoryAddressMapType *map)
+{
+	return AthrillMachine::current().config.load_memmap(path, map);
+}
+
+Std_ReturnType cpuemu_get_devcfg_value(const char* key, uint32 *value)
+{
+	return AthrillMachine::current().config.get_devcfg_value(key, value);
+}
+
+Std_ReturnType cpuemu_get_devcfg_value_hex(const char* key, uint32 *value)
+{
+	return AthrillMachine::current().config.get_devcfg_value_hex(key, value);
+}
+
+Std_ReturnType cpuemu_get_devcfg_string(const char* key, char **value)
+{
+	return AthrillMachine::current().config.get_devcfg_string(key, value);
+}
+
+Std_ReturnType cpuemu_get_devcfg_string_pair_at(const char *key, uint32 occurrence,
+	char **first, char **second)
+{
+	return AthrillMachine::current().config.get_devcfg_string_pair_at(key, occurrence, first, second);
 }
 
 void cpuemu_raise_intr(uint32 intno)
