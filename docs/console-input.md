@@ -44,8 +44,9 @@ before the receiver was ready and spaces accepted bytes one character time apart
 Re-enabling the receiver establishes a new start clock. Debugger serial input keeps
 its existing queue and reaches the receiver first.
 
-The current STM32 hooks are stubs. Terminal input becomes available once the target
-connects the UART host operation and tick request to the core.
+Targets that implement both console input hooks set `ATHRILL_TARGET_HAS_CONSOLE_INPUT`
+to `ON` before including `AthrillCore.cmake`. Otherwise the core supplies hooks that
+report console input as unsupported and ignore arrival notifications.
 
 ## Future replay
 

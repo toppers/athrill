@@ -122,6 +122,10 @@ set(ATHRILL_MAIN_SOURCES
     "${ATHRILL_SRC_DIR}/debugger/executor/cpu_control/dbg_cpu_control.c"
     "${ATHRILL_SRC_DIR}/debugger/executor/cpu_control/dbg_cpu_thread_control.c"
 )
+if(NOT ATHRILL_TARGET_HAS_CONSOLE_INPUT)
+    list(APPEND ATHRILL_MAIN_SOURCES
+        "${ATHRILL_SRC_DIR}/main/target_console_input_disabled.c")
+endif()
 if(ATHRILL_ENABLE_GDB_RSP)
     list(APPEND ATHRILL_MAIN_SOURCES
         "${ATHRILL_SRC_DIR}/debugger/rsp/gdb_rsp.c")
