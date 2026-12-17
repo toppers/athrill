@@ -108,6 +108,7 @@ else()
 endif()
 
 set(ATHRILL_MAIN_SOURCES
+	"${ATHRILL_SRC_DIR}/main/machine/athrill_machine.cpp"
 	"${ATHRILL_SRC_DIR}/main/cpuemu.cpp"
 	"${ATHRILL_SRC_DIR}/main/console_input.cpp"
 	"${ATHRILL_SRC_DIR}/main/console_input_buffer.c"

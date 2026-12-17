@@ -1,42 +1,27 @@
 #include <iomanip>
 #include <iostream>
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "machine/athrill_machine.h"
+#include "hakoniwa/athrill_hakoniwa.h"
+
 extern "C" {
 #include "front/parser/dbg_parser.h"
-#include "loader/loader.h"
-#include "option/option.h"
 #include "cpu_control/dbg_cpu_control.h"
 #include "cpu_control/dbg_cpu_callback.h"
-#include "cpu_control/dbg_cpu_thread_control.h"
 #include "cpuemu_config.h"
-#include "cpuemu_ops.h"
 #ifdef ATHRILL_ENABLE_GDB_RSP
 #include "../debugger/rsp/gdb_rsp.h"
 #endif
 #include "cui/cui_ops.h"
 #include "cui/stdio/cui_ops_stdio.h"
 #include "cui/udp/cui_ops_udp.h"
-#include "file_address_mapping.h"
 #include "osdep.h"
 #include "target/target_os_api.h"
 #include "athrill_exdev_header.h"
-#include "athrill_memory.h"
 #include "athrill_device.h"
-#include "hakoniwa/athrill_hakoniwa.h"
-}
-
-static uint8 *hakoniwa_elf_data;
-static uint64 hakoniwa_elf_size;
-static MemoryAddressMapType *hakoniwa_memmap;
-static int hakoniwa_reset_athrill(void)
-{
-	if (elf_reload(hakoniwa_elf_data, hakoniwa_elf_size, hakoniwa_memmap) != STD_E_OK) return 1;
-	cpuemu_reset();
-	return 0;
 }
 
 /*
@@ -51,8 +36,6 @@ static int hakoniwa_reset_athrill(void)
 #define ATHRILL_TARGET_ARCH "UNKNOWN"
 #define ATHRILL_TARGET_VERSION "0.0.0"
 #endif
-
-AthrillMemHeadType athrill_mem_head = { NULL, NULL };
 
 static FILE *save_operation_fp = NULL;
 
@@ -151,11 +134,7 @@ retry:
  */
 int main(int argc, const char *argv[])
 {
-	Std_ReturnType err;
 	CmdOptionType *opt;
-	MemoryAddressMapType memmap;
-	AthrillAddrType entry_addr = 0U;
-	memset(&memmap, 0, sizeof(MemoryAddressMapType));
 	for (int i = 1; i < argc; i++) {
 		if ((strcmp(argv[i], "--hakoniwa") == 0
 				|| strncmp(argv[i], "--hakoniwa=", 12) == 0)
@@ -209,47 +188,19 @@ int main(int argc, const char *argv[])
 		std::cerr << "-i is not supported together with --hakoniwa\n";
 		return 1;
 	}
-	if (opt->fifocfgpath != NULL) {
-		err = cpuemu_set_comm_fifocfg(opt->fifocfgpath);
-		if (err != STD_E_OK) {
-			return -1;
-		}
-	}
-	if (opt->devcfgpath != NULL) {
-		err = cpuemu_load_devcfg(opt->devcfgpath);
-		if (err != STD_E_OK) {
-			return -1;
-		}
-	}
-	if (opt->memfilepath != NULL) {
-		err = cpuemu_load_memmap(opt->memfilepath, &memmap);
-		if (err != STD_E_OK) {
-			return -1;
-		}
+	MachineError error;
+	auto machine = AthrillMachine::create(*opt, error);
+	if (machine == nullptr) {
+		return error.exit_status;
 	}
 
-	if (opt->is_binary_data) {
-		binary_load((uint8*)opt->load_file.data, 0U, opt->load_file.size);
-	}
-	else {
-		if (elf_load((uint8*)opt->load_file.data, opt->load_file.size, &memmap, &entry_addr) != STD_E_OK) {
-			std::cerr << "can not load ELF file " << opt->load_filepath << "\n";
-			return 1;
-		}
-		if (cpuemu_symbol_set() != STD_E_OK) {
-			return -1;
-		}
-		file_address_mapping_init();
-	}
-
-	cpuemu_set_entry_addr(entry_addr);
 	if (opt->is_interaction == TRUE) {
 #ifdef ATHRILL_ENABLE_GDB_RSP
 		if (opt->gdb_port != 0) {
 			/* CPU debug callbacks use the CUI output hooks even in GDB mode. */
 			cui_ops_stdio_init();
 			dbg_cpu_callback_set_gdb_mode(TRUE);
-			cpuemu_init(cpuemu_thread_run, opt);
+			machine->start_debugger();
 			int rsp_result = gdb_rsp_run((uint16)opt->gdb_port);
 			if (rsp_result < 0) {
 				std::cerr << "GDB RSP server failed on port " << opt->gdb_port << "\n";
@@ -269,25 +220,15 @@ int main(int argc, const char *argv[])
 			cui_ops_stdio_init();
 		}
 
-		cpuemu_init(cpuemu_thread_run, opt);
+		machine->start_debugger();
 		do_cui();
 	}
 	else {
-		cpuemu_init(NULL, opt);
-		cpuemu_set_cpu_end_clock(opt->hakoniwa_asset_name != NULL && opt->timeout == 0
-			? (uint64)-1 : opt->timeout);
-		if (opt->hakoniwa_asset_name != NULL) {
-			hakoniwa_elf_data = (uint8 *)opt->load_file.data;
-			hakoniwa_elf_size = opt->load_file.size;
-			hakoniwa_memmap = &memmap;
-			if (athrill_hakoniwa_initialize(opt->hakoniwa_asset_name,
-				opt->hakoniwa_pdudef_path, opt->hakoniwa_delta_usec,
-				opt->hakoniwa_max_delay_usec, opt->hakoniwa_real_sleep_msec,
-				opt->hakoniwa_disable_conductor, hakoniwa_reset_athrill) != 0) {
-				return 1;
-			}
+		error = machine->start_background();
+		if (error.code != MachineError::Code::none) {
+			return error.exit_status;
 		}
-		(void)cpuemu_thread_run(NULL);
+		machine->run();
 	}
 
 	return 0;
