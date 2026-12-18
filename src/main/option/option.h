@@ -33,6 +33,9 @@ typedef struct {
 } CmdOptionType;
 
 extern CmdOptionType *parse_args(int argc, const char* argv[]);
+/* Group options must be zero-initialized and owned by the caller. */
+extern CmdOptionType *parse_machine_args(int argc, const char* argv[], CmdOptionType *options,
+		const char **console_path, const char **log_path, unsigned group_index);
 
 
 #endif /* _OPTION_H_ */
