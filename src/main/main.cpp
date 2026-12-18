@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "machine/athrill_machine.h"
+#include "machine_cli.h"
 #include "hakoniwa/athrill_hakoniwa.h"
 
 extern "C" {
@@ -137,6 +138,9 @@ int main(int argc, const char *argv[])
 	// Register the handle's destructor before any machine exit callbacks.
 	static AthrillMachine::Handle machine;
 	CmdOptionType *opt;
+	if (has_machine_groups(argc, argv)) {
+		return run_machine_groups(argc, argv);
+	}
 	for (int i = 1; i < argc; i++) {
 		if ((strcmp(argv[i], "--hakoniwa") == 0
 				|| strncmp(argv[i], "--hakoniwa=", 12) == 0)
@@ -169,6 +173,9 @@ int main(int argc, const char *argv[])
 		std::cout << ' ' << std::left << std::setw(30) << "--max-delay-usec <usec>" << std::right << " : set conductor max delay (default: 20000).\n";
 		std::cout << ' ' << std::left << std::setw(30) << "--disable-conductor" << std::right << " : use an external Hakoniwa conductor.\n";
 		std::cout << ' ' << std::left << std::setw(30) << "--real-sleep-msec <msec>" << std::right << " : sleep <msec> of wall-clock time after every <msec> of simulated time (default: no sleep).\n";
+		if (machine_groups_supported()) {
+			std::cout << "Usage:athrill3 --machine <options> [--machine <options> ...] (optional --console <file>, --log <file> per group)\n";
+		}
 		return 0;
 	}
 

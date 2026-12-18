@@ -3,6 +3,7 @@
 #include "file.h"
 #include <stdlib.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -40,10 +41,18 @@ static int cmd_atoi32(char *arg, uint32 *out)
 	return -1;
 }
 
-CmdOptionType *parse_args(int argc, const char* argv[])
+static CmdOptionType *parse_args_impl(int argc, const char* argv[], CmdOptionType *options,
+		const char **console_path, const char **log_path, unsigned group_index)
 {
+	  const bool group = console_path != NULL;
+	  FILE *errors = group ? stderr : stdout;
 	  int opt;
 	  ArgumentParserState parser;
+	  static const ArgumentParserLongOption group_options[] = {
+		  { "console", 1, 262 },
+		  { "log", 1, 263 },
+		  { NULL, 0, 0 }
+	  };
 	  static const ArgumentParserLongOption long_options[] = {
 		  { "hakoniwa", 1, 256 },
 		  { "pdudef", 1, 257 },
@@ -54,147 +63,194 @@ CmdOptionType *parse_args(int argc, const char* argv[])
 		  { NULL, 0, 0 }
 	  };
 
-	  cmd_option.fifocfgpath = NULL;
-	  cmd_option.load_filepath = NULL;
-	  cmd_option.is_binary_data = FALSE;
-	  cmd_option.is_interaction = FALSE;
-	  cmd_option.is_remote = FALSE;
-	  cmd_option.gdb_port = 0;
-	  cmd_option.timeout = 0;
-	  cmd_option.hakoniwa_asset_name = NULL;
-	  cmd_option.hakoniwa_pdudef_path = NULL;
-	  cmd_option.hakoniwa_delta_usec = 1000;
-	  cmd_option.hakoniwa_max_delay_usec = 20000;
-	  cmd_option.hakoniwa_disable_conductor = FALSE;
-	  cmd_option.hakoniwa_real_sleep_msec = 0;
+	  options->fifocfgpath = NULL;
+	  options->load_filepath = NULL;
+	  options->is_binary_data = FALSE;
+	  options->is_interaction = FALSE;
+	  options->is_remote = FALSE;
+	  options->gdb_port = 0;
+	  options->timeout = group ? ULLONG_MAX : 0;
+	  options->hakoniwa_asset_name = NULL;
+	  options->hakoniwa_pdudef_path = NULL;
+	  options->hakoniwa_delta_usec = 1000;
+	  options->hakoniwa_max_delay_usec = 20000;
+	  options->hakoniwa_disable_conductor = FALSE;
+	  options->hakoniwa_real_sleep_msec = 0;
 	  argument_parser_init(&parser);
 
-	  while ((opt = argument_parser_next_long(&parser, argc, argv, "irbt:p:d:c:m:g:", long_options)) != -1) {
+	  while ((opt = argument_parser_next_long(&parser, argc, argv,
+				group ? "bt:d:c:m:" : "irbt:p:d:c:m:g:",
+				group ? group_options : long_options)) != -1) {
+		  if (group && opt == '?') {
+			  if (parser.error_option > 0 && parser.error_option < 256) {
+				  fprintf(errors, "ERROR: machine group %u: invalid or unsupported option -%c\n",
+					  group_index, parser.error_option);
+			  }
+			  else {
+				  fprintf(errors, "ERROR: machine group %u: invalid or unsupported option %s\n",
+					  group_index, argv[parser.index - 1]);
+			  }
+			  return NULL;
+		  }
 		  switch (opt) {
 		  case 'i':
-	    	cmd_option.is_interaction = TRUE;
+			options->is_interaction = TRUE;
 	        break;
 		  case 'r':
-	    	cmd_option.is_remote = TRUE;
+			options->is_remote = TRUE;
 	        break;
 	      case 'g':
 #ifndef ATHRILL_ENABLE_GDB_RSP
-			printf("error! -g is not supported by this target (built without ATHRILL_ENABLE_GDB_RSP)\n");
+			fprintf(errors, "error! -g is not supported by this target (built without ATHRILL_ENABLE_GDB_RSP)\n");
 			return NULL;
 #else
-			if (cmd_atoi32((char *)parser.argument, &cmd_option.gdb_port) < 0 || cmd_option.gdb_port == 0 || cmd_option.gdb_port > 65535) {
-				printf("error! -g %s (expected port 1..65535)\n", parser.argument);
+			if (cmd_atoi32((char *)parser.argument, &options->gdb_port) < 0 || options->gdb_port == 0 || options->gdb_port > 65535) {
+				fprintf(errors, "error! -g %s (expected port 1..65535)\n", parser.argument);
 				return NULL;
 			}
-			cmd_option.is_interaction = TRUE;
+			options->is_interaction = TRUE;
 #endif
 	        break;
 	      case 'b':
-		    cmd_option.is_binary_data = TRUE;
+		    options->is_binary_data = TRUE;
 	        break;
 	      case 't':
-					if (cmd_atoi((char *)parser.argument, &cmd_option.timeout) < 0) {
-							printf("error! -t %s\n", parser.argument);
+					if (cmd_atoi((char *)parser.argument, &options->timeout) < 0) {
+							fprintf(errors, "error! -t %s\n", parser.argument);
 						return NULL;
 					}
 	        break;
 	      case 'c':
-					if (cmd_atoi32((char *)parser.argument, &cmd_option.core_id_num) < 0) {
-							printf("error! -c %s\n", parser.argument);
+					if (cmd_atoi32((char *)parser.argument, &options->core_id_num) < 0) {
+							fprintf(errors, "error! -c %s\n", parser.argument);
 						return NULL;
 					}
 	        break;
 	      case 'p':
-			memcpy(cmd_option.buffer_fifopath, parser.argument, strlen(parser.argument));
-			cmd_option.buffer_fifopath[strlen(parser.argument)] = '\0';
-	        cmd_option.fifocfgpath = cmd_option.buffer_fifopath;
+			if (strlen(parser.argument) >= sizeof(options->buffer_fifopath)) {
+				fprintf(errors, "ERROR: -p path is too long\n");
+				return NULL;
+			}
+			memcpy(options->buffer_fifopath, parser.argument, strlen(parser.argument));
+			options->buffer_fifopath[strlen(parser.argument)] = '\0';
+	        options->fifocfgpath = options->buffer_fifopath;
 	        break;
 	      case 'm':
-			memcpy(cmd_option.buffer_memfile, parser.argument, strlen(parser.argument));
-			cmd_option.buffer_memfile[strlen(parser.argument)] = '\0';
-	        cmd_option.memfilepath = cmd_option.buffer_memfile;
+			if (strlen(parser.argument) >= sizeof(options->buffer_memfile)) {
+				fprintf(errors, "ERROR: -m path is too long\n");
+				return NULL;
+			}
+			memcpy(options->buffer_memfile, parser.argument, strlen(parser.argument));
+			options->buffer_memfile[strlen(parser.argument)] = '\0';
+	        options->memfilepath = options->buffer_memfile;
 	        break;
 	      case 'd':
-			memcpy(cmd_option.buffer_devcfgpath, parser.argument, strlen(parser.argument));
-			cmd_option.buffer_devcfgpath[strlen(parser.argument)] = '\0';
-	        cmd_option.devcfgpath = cmd_option.buffer_devcfgpath;
+			if (strlen(parser.argument) >= sizeof(options->buffer_devcfgpath)) {
+				fprintf(errors, "ERROR: -d path is too long\n");
+				return NULL;
+			}
+			memcpy(options->buffer_devcfgpath, parser.argument, strlen(parser.argument));
+			options->buffer_devcfgpath[strlen(parser.argument)] = '\0';
+	        options->devcfgpath = options->buffer_devcfgpath;
 	        break;
 		  case 256:
-			cmd_option.hakoniwa_asset_name = (char *)parser.argument;
+			options->hakoniwa_asset_name = (char *)parser.argument;
 			break;
 		  case 257:
-			cmd_option.hakoniwa_pdudef_path = (char *)parser.argument;
+			options->hakoniwa_pdudef_path = (char *)parser.argument;
 			break;
 		  case 258:
-			if (cmd_atoi((char *)parser.argument, &cmd_option.hakoniwa_delta_usec) < 0 || cmd_option.hakoniwa_delta_usec == 0) {
-				printf("error! --delta-usec %s\n", parser.argument);
+			if (cmd_atoi((char *)parser.argument, &options->hakoniwa_delta_usec) < 0 || options->hakoniwa_delta_usec == 0) {
+				fprintf(errors, "error! --delta-usec %s\n", parser.argument);
 				return NULL;
 			}
 			break;
 		  case 259:
-			if (cmd_atoi((char *)parser.argument, &cmd_option.hakoniwa_max_delay_usec) < 0 || cmd_option.hakoniwa_max_delay_usec == 0) {
-				printf("error! --max-delay-usec %s\n", parser.argument);
+			if (cmd_atoi((char *)parser.argument, &options->hakoniwa_max_delay_usec) < 0 || options->hakoniwa_max_delay_usec == 0) {
+				fprintf(errors, "error! --max-delay-usec %s\n", parser.argument);
 				return NULL;
 			}
 			break;
 		  case 260:
-			cmd_option.hakoniwa_disable_conductor = TRUE;
+			options->hakoniwa_disable_conductor = TRUE;
 			break;
 		  case 261:
-			if (cmd_atoi((char *)parser.argument, &cmd_option.hakoniwa_real_sleep_msec) < 0) {
-				printf("error! --real-sleep-msec %s\n", parser.argument);
+			if (cmd_atoi((char *)parser.argument, &options->hakoniwa_real_sleep_msec) < 0) {
+				fprintf(errors, "error! --real-sleep-msec %s\n", parser.argument);
 				return NULL;
 			}
 			break;
+		  case 262:
+			*console_path = parser.argument;
+			break;
+		  case 263:
+			*log_path = parser.argument;
+			break;
 	      default:
-	        printf("parse_args:error! \'%c\' \'%c\'\n", opt, parser.error_option);
+	        fprintf(errors, "parse_args:error! \'%c\' \'%c\'\n", opt, parser.error_option);
 	        return NULL;
 	    }
 	  }
 #ifdef ATHRILL_ENABLE_GDB_RSP
-	  if (cmd_option.gdb_port != 0) {
-		  if (cmd_option.core_id_num > 1) {
-			  printf("error! -g currently supports one core only\n");
+	  if (options->gdb_port != 0) {
+		  if (options->core_id_num > 1) {
+			  fprintf(errors, "error! -g currently supports one core only\n");
 			  return NULL;
 		  }
-		  cmd_option.core_id_num = 1;
+		  options->core_id_num = 1;
 	  }
 #endif
 #if 0
-	  printf("i = %d\n", cmd_option.is_interaction);
-	  printf("b = %d\n", cmd_option.is_binary_data);
-	  printf("t = %llu\n", cmd_option.timeout);
-	  printf("p = %s\n", (cmd_option.fifocfgpath != NULL) ? cmd_option.fifocfgpath : "NULL");
+	  fprintf(errors, "i = %d\n", options->is_interaction);
+	  fprintf(errors, "b = %d\n", options->is_binary_data);
+	  fprintf(errors, "t = %llu\n", options->timeout);
+	  fprintf(errors, "p = %s\n", (options->fifocfgpath != NULL) ? options->fifocfgpath : "NULL");
 #endif
 		if (parser.index >= argc) {
-			printf("ERROR: not found <load file>\n");
+			fprintf(errors, "ERROR: not found <load file>\n");
+			return NULL;
+		}
+		if (group && parser.index + 1 != argc) {
+			fprintf(errors, "ERROR: machine group %u: unexpected argument %s\n",
+				group_index, argv[parser.index + 1]);
 			return NULL;
 		}
 		if (strlen(argv[parser.index]) >= TOKEN_STRING_MAX_SIZE) {
-			printf("ERROR: load file path is too long\n");
+			fprintf(errors, "ERROR: load file path is too long\n");
 			return NULL;
 		}
-	  memcpy(cmd_option.load_file.filepath.str, argv[parser.index], strlen(argv[parser.index]));
-	  cmd_option.load_file.filepath.str[strlen(argv[parser.index])] = '\0';
-	  cmd_option.load_file.filepath.len = strlen(argv[parser.index]);
-      cmd_option.load_filepath = (char *)cmd_option.load_file.filepath.str;
+	  memcpy(options->load_file.filepath.str, argv[parser.index], strlen(argv[parser.index]));
+	  options->load_file.filepath.str[strlen(argv[parser.index])] = '\0';
+	  options->load_file.filepath.len = strlen(argv[parser.index]);
+      options->load_filepath = (char *)options->load_file.filepath.str;
 
-      if (file_load(&cmd_option.load_file) == FALSE) {
-    	  return NULL;
-      }
-
-      if ((cmd_option.fifocfgpath != NULL) &&(file_exist(cmd_option.fifocfgpath) == FALSE)) {
-    	  printf("ERROR: not found fifo(%s)\n", cmd_option.fifocfgpath);
-    	  return NULL;
-      }
-      if ((cmd_option.devcfgpath != NULL) &&(file_exist(cmd_option.devcfgpath) == FALSE)) {
-    	  printf("ERROR: not found devcfg(%s)\n", cmd_option.devcfgpath);
-    	  return NULL;
-      }
-      if ((cmd_option.memfilepath != NULL) &&(file_exist(cmd_option.memfilepath) == FALSE)) {
-    	  printf("ERROR: not found memory.txt(%s)\n", cmd_option.memfilepath);
+      if (file_load(&options->load_file) == FALSE) {
     	  return NULL;
       }
 
-	  return &cmd_option;
+      if ((options->fifocfgpath != NULL) &&(file_exist(options->fifocfgpath) == FALSE)) {
+		  fprintf(errors, "ERROR: not found fifo(%s)\n", options->fifocfgpath);
+    	  return NULL;
+      }
+      if ((options->devcfgpath != NULL) &&(file_exist(options->devcfgpath) == FALSE)) {
+		  fprintf(errors, "ERROR: not found devcfg(%s)\n", options->devcfgpath);
+    	  return NULL;
+      }
+      if ((options->memfilepath != NULL) &&(file_exist(options->memfilepath) == FALSE)) {
+		  fprintf(errors, "ERROR: not found memory.txt(%s)\n", options->memfilepath);
+    	  return NULL;
+      }
+
+	  return options;
+}
+
+CmdOptionType *parse_args(int argc, const char* argv[])
+{
+	return parse_args_impl(argc, argv, &cmd_option, NULL, NULL, 0);
+}
+
+CmdOptionType *parse_machine_args(int argc, const char* argv[], CmdOptionType *options,
+		const char **console_path, const char **log_path, unsigned group_index)
+{
+	return parse_args_impl(argc, argv, options, console_path, log_path, group_index);
 }
