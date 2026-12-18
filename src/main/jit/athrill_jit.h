@@ -42,6 +42,7 @@
 extern "C" {
 #endif
 
+typedef struct AthrillJitState AthrillJitState;
 typedef struct AthrillJitBuilder AthrillJitBuilder;
 typedef struct AthrillJitCode AthrillJitCode;
 typedef struct AthrillJitLabel AthrillJitLabel;
@@ -115,10 +116,20 @@ typedef enum {
  */
 typedef int (*AthrillJitCallFunc)(void *core, void *ctx, const void *arg);
 
+/* A translation domain owns its indirect table and all links.
+ * Free its blocks before destroying it. Only one thread uses a domain at a time.
+ * The process state is borrowed by the single-machine entry points.
+ */
+AthrillJitState *athrill_jit_state_create(void);
+void athrill_jit_state_destroy(AthrillJitState *state);
+AthrillJitState *athrill_jit_process_state(void);
+const char *athrill_jit_state_error(const AthrillJitState *state);
+
 /* ---- building a block ---- */
 
 /* NULL when the JIT is not available on this host. */
 AthrillJitBuilder *athrill_jit_builder_create(void);
+AthrillJitBuilder *athrill_jit_builder_create_in(AthrillJitState *state);
 
 /*
  * dst = src. dst is CORE, CTX, ABS or TEMP. A 4-byte src into an 8-byte dst is
@@ -188,7 +199,7 @@ void athrill_jit_exit_if(AthrillJitBuilder *b, AthrillJitCond cond,
 /*
  * Ends the description and generates the code. The builder is freed.
  * NULL when any operation was invalid or the code could not be generated
- * (athrill_jit_last_error() says why); the caller then runs the
+ * (athrill_jit_state_error() or athrill_jit_last_error() says why); the caller then runs the
  * instructions in its interpreter.
  */
 AthrillJitCode *athrill_jit_builder_finish(AthrillJitBuilder *b);
@@ -221,6 +232,7 @@ void athrill_jit_chain_exit(AthrillJitBuilder *b, AthrillJitOperand slot_out, ui
 uint64 athrill_jit_chain_tag(const AthrillJitChainSlot *slot);
 void athrill_jit_chain_link(AthrillJitChainSlot *slot, const AthrillJitCode *next);
 void athrill_jit_chain_unlink_all(void);
+void athrill_jit_state_unlink_all(AthrillJitState *state);
 
 /*
  * Indirect chaining, for an exit whose next pc is only known at run time
@@ -235,6 +247,7 @@ void athrill_jit_chain_unlink_all(void);
 #define ATHRILL_JIT_INDIRECT_ENTRIES 4096U
 void athrill_jit_chain_indirect(AthrillJitBuilder *b, AthrillJitOperand pc);
 void athrill_jit_chain_indirect_set(uint64 pc, const AthrillJitCode *next);
+uint32 athrill_jit_state_links(const AthrillJitState *state);
 uint32 athrill_jit_chain_links(void);	/* slots linked now */
 
 /* ---- running ---- */

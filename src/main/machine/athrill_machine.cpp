@@ -504,14 +504,6 @@ MachineError AthrillMachine::start_background()
 {
 	ScopedMachineBinding binding(this);
 	const auto &options = *this->options;
-	#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
-	if (!is_process()) {
-		static std::once_flag message;
-		std::call_once(message, [] {
-			fprintf(stderr, "INFO: JIT (DEVICE_CONFIG_STM32_JIT) is disabled for multiple machines\n");
-		});
-	}
-#endif
 	cpuemu_init(NULL, const_cast<CmdOptionType *>(&options));
 	initialized = true;
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
