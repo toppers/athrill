@@ -63,6 +63,9 @@ public:
 	// May be called from another thread. The caller then joins the run thread.
 	void request_stop();
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	bool stop_requested() const { return clock.stop_requested.load(std::memory_order_relaxed); }
+#endif
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	friend void *athrill_debug_array_realloc(void *pointer, size_t size);
 #endif
 	uint32 index() const { return machine_index; }
@@ -106,6 +109,7 @@ private:
 	bool initialized = false;
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	std::vector<void *> debug_arrays;
+	void *process_state_plugin = nullptr;
 #endif
 	static void cleanup_device_at_exit();
 	void (*device_cleanup)(void *) = nullptr;

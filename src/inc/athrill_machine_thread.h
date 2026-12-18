@@ -12,7 +12,9 @@ void *athrill_exchange_thread_machine(void *machine);
 void athrill_bind_terminate_thread(void);
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 int athrill_machine_is_process(void *machine);
+int athrill_machine_stop_requested(void *machine);
 FILE *athrill_machine_diagnostics(void *machine);
+int target_machine_validate_config(void *machine, void *process_state_plugin);
 void target_machine_finish(void);
 void target_machine_destroy(void);
 #endif

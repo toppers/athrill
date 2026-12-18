@@ -1,6 +1,7 @@
 #include "athrill_machine.h"
 #include "athrill_machine_thread.h"
 #include "target_console_input.h"
+#include "shared_library.h"
 
 #include <atomic>
 #include <algorithm>
@@ -161,6 +162,11 @@ int athrill_machine_console_write(void *machine, unsigned int channel, unsigned 
 }
 
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+int athrill_machine_stop_requested(void *machine)
+{
+	return static_cast<AthrillMachine *>(machine)->stop_requested();
+}
+
 int athrill_machine_is_process(void *machine)
 {
 	return static_cast<AthrillMachine *>(machine)->is_process();
@@ -233,6 +239,10 @@ private:
 
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 static uint32 next_machine_index;
+// Keep the process-state plugin loaded from create(), before the device runtime opens it.
+static std::mutex process_state_plugin_mutex;
+static void *process_state_plugin_handle;
+static uint32 process_state_plugin_users;
 #endif
 
 static bool claim_machine_slot(bool process, uint32 &index)
@@ -308,6 +318,13 @@ void AthrillMachine::Release::operator()(AthrillMachine *machine) const
 			auto *next = static_cast<AthrillMemEntryType *>(entry->next);
 			free(entry);
 			entry = next;
+		}
+		if (machine->process_state_plugin != nullptr) {
+			std::lock_guard<std::mutex> lock(process_state_plugin_mutex);
+			athrill_shared_library_close(machine->process_state_plugin);
+			if (--process_state_plugin_users == 0) {
+				process_state_plugin_handle = nullptr;
+			}
 		}
 		delete machine;
 		return;
@@ -420,9 +437,37 @@ AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options,
 			char key[64];
 			snprintf(key, sizeof(key), "DEVICE_CONFIG_DEVICE_PLUGIN_%u", i);
 			if (machine->config.get_devcfg_string(key, &value, false) == STD_E_OK) {
-				fprintf(stderr, "ERROR: %s is unavailable for multiple machines\n", key);
-				error = { MachineError::Code::not_supported, 1 };
-				return nullptr;
+				const char *path = strchr(value, '=');
+				auto handle = path != nullptr ? athrill_shared_library_open(path + 1, nullptr, 0) : nullptr;
+				auto capability = static_cast<const uint32 *>(athrill_shared_library_symbol(
+					handle, "athrill_device_plugin_multi_instance_v1", nullptr, 0));
+				const bool supported = capability != nullptr && *capability == 1U;
+				if (!supported) {
+					athrill_shared_library_close(handle);
+					fprintf(stderr, "ERROR: %s is unavailable for multiple machines\n", key);
+					error = { MachineError::Code::not_supported, 1 };
+					return nullptr;
+				}
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+				auto process_state = static_cast<const uint32 *>(athrill_shared_library_symbol(
+					handle, "athrill_device_plugin_process_state_v1", nullptr, 0));
+				if (process_state != nullptr && *process_state == 1U) {
+					std::lock_guard<std::mutex> guard(process_state_plugin_mutex);
+					if (process_state_plugin_handle != nullptr && process_state_plugin_handle != handle) {
+						athrill_shared_library_close(handle);
+						fprintf(stderr, "ERROR: %s names a different process-state plugin\n", key);
+						error = { MachineError::Code::not_supported, 1 };
+						return nullptr;
+					}
+					if (machine->process_state_plugin == nullptr) {
+						process_state_plugin_handle = handle;
+						machine->process_state_plugin = handle;
+						++process_state_plugin_users;
+						handle = nullptr;
+					}
+				}
+#endif
+				athrill_shared_library_close(handle);
 			}
 		}
 		if (machine->config.get_devcfg_string_pair_at("DEVICE_CONFIG_HOST_FUNCTION", 0, &first, &second) == STD_E_OK) {
@@ -431,9 +476,7 @@ AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options,
 			return nullptr;
 		}
 		const char *keys[] = {
-			"DEVICE_CONFIG_DEVICE_PLUGIN", "DEVICE_CONFIG_HOST_FUNCTION_LIBRARY",
-			"DEVICE_CONFIG_STM32_SENSOR_DEVICE", "HAKO_SENSOR_DEVICE_ASSET",
-			"HAKO_AIRCRAFT_CONFIG_PATH"
+			"DEVICE_CONFIG_DEVICE_PLUGIN", "DEVICE_CONFIG_HOST_FUNCTION_LIBRARY"
 		};
 		for (auto key : keys) {
 			if (machine->config.get_devcfg_string(key, &value, false) == STD_E_OK) {
@@ -442,6 +485,12 @@ AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options,
 				return nullptr;
 			}
 		}
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+		if (target_machine_validate_config(machine.get(), machine->process_state_plugin) != 0) {
+			error = { MachineError::Code::not_supported, 1 };
+			return nullptr;
+		}
+#endif
 	}
 	if (options.memfilepath != nullptr) {
 		if (cpuemu_load_memmap(options.memfilepath, &machine->config.memory_map) != STD_E_OK) {
