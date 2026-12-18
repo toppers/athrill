@@ -408,6 +408,8 @@ int main(int argc, char **argv)
 {
 	if (argc == 2 && std::strcmp(argv[1], "--help") == 0) {
 		usage(stdout);
+		std::fprintf(stdout, "Keys go to the machine as typed, including Ctrl-C, Ctrl-Z and arrow keys.\n");
+		std::fprintf(stdout, "To quit, press Ctrl-] then q. Ctrl-] twice sends one Ctrl-] to the machine.\n");
 		return 0;
 	}
 	std::string host = "127.0.0.1";
