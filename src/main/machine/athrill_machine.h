@@ -50,6 +50,7 @@ public:
 	// including across a Hakoniwa reload, which restores guest bytes.
 	static Handle create(const CmdOptionType &options, MachineError &error);
 	static void set_terminate_machine(AthrillMachine *machine);
+	int register_device_cleanup(void (*cleanup)(void *), void *context);
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	static AthrillMachine &current();
 	CpuType &cpu() { return cpu_storage; }
@@ -79,6 +80,9 @@ private:
 	AthrillMachine() = default;
 	~AthrillMachine() = default;
 	static AthrillMachine process_machine;
+	static void cleanup_device_at_exit();
+	void (*device_cleanup)(void *) = nullptr;
+	void *device_cleanup_context = nullptr;
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	alignas(128) CpuType cpu_storage{};
 	alignas(128) MpuAddressMapType mpu_storage{};

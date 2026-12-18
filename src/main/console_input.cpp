@@ -56,7 +56,7 @@ void console_input_start(void)
 	osdep_thread_detach(thread);
 }
 
-void console_input_drain(uint64 clock)
+void console_input_drain(ConsoleInputBuffer *buffer, uint64 clock)
 {
 	/* Clear before taking the snapshot so a concurrent publish cannot lose its wakeup. */
 	(void)console_input_pending.exchange(false, std::memory_order_acquire);
@@ -66,7 +66,7 @@ void console_input_drain(uint64 clock)
 		return;
 	}
 	while (read != write) {
-		console_input_stamp(clock, input_ring[read % ring_capacity]);
+		console_input_stamp(buffer, clock, input_ring[read % ring_capacity]);
 		read++;
 	}
 	ring_read.store(read, std::memory_order_release);

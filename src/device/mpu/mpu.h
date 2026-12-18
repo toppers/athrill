@@ -32,6 +32,9 @@ extern "C" {
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 /* A target opting in must define this template with its static regions. */
 extern const MpuAddressMapType athrill_initial_mpu_address_map;
+#ifdef ATHRILL_TARGET_MPU_INIT
+void target_mpu_init(MpuAddressMapType *map);
+#endif
 MpuAddressMapType *athrill_current_mpu(void);
 #define mpu_address_map (*athrill_current_mpu())
 #define ATHRILL_MPU_MAP_DEFINITION const MpuAddressMapType athrill_initial_mpu_address_map

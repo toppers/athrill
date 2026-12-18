@@ -1,5 +1,6 @@
 #include "athrill_machine.h"
 #include "athrill_machine_thread.h"
+#include "target_console_input.h"
 
 #include <atomic>
 #include <climits>
@@ -57,6 +58,31 @@ const MachineProgram *athrill_current_program(void)
 	return AthrillMachine::current().program();
 }
 
+Std_ReturnType athrill_machine_get_devcfg_string(void *machine, const char *key, char **value, std_bool echo)
+{
+	return static_cast<AthrillMachine *>(machine)->config.get_devcfg_string(key, value, echo != FALSE);
+}
+
+Std_ReturnType athrill_machine_get_devcfg_value(void *machine, const char *key, uint32 *value)
+{
+	return static_cast<AthrillMachine *>(machine)->config.get_devcfg_value(key, value);
+}
+
+Std_ReturnType athrill_machine_get_devcfg_value_hex(void *machine, const char *key, uint32 *value)
+{
+	return static_cast<AthrillMachine *>(machine)->config.get_devcfg_value_hex(key, value);
+}
+
+ConsoleInputBuffer *athrill_machine_console_input(void *machine)
+{
+	return &static_cast<AthrillMachine *>(machine)->clock.console_input;
+}
+
+std_bool cpuemu_console_input_read(uint64 since, uint8 *data)
+{
+	return console_input_read(&AthrillMachine::current().clock.console_input, since, data);
+}
+
 void *athrill_current_thread_machine(void)
 {
 	return &AthrillMachine::current();
@@ -70,6 +96,32 @@ void *athrill_exchange_thread_machine(void *machine)
 	(void)machine;
 	return nullptr;
 #endif
+}
+
+// The exit handler has no context parameter. The process machine outlives it.
+void AthrillMachine::cleanup_device_at_exit()
+{
+	process_machine.device_cleanup(process_machine.device_cleanup_context);
+}
+
+int AthrillMachine::register_device_cleanup(void (*cleanup)(void *), void *context)
+{
+	if (device_cleanup != nullptr) {
+		return 0;
+	}
+	device_cleanup = cleanup;
+	device_cleanup_context = context;
+	if (std::atexit(cleanup_device_at_exit) != 0) {
+		device_cleanup = nullptr;
+		device_cleanup_context = nullptr;
+		return -1;
+	}
+	return 0;
+}
+
+int athrill_machine_register_device_cleanup(void *machine, void (*cleanup)(void *), void *context)
+{
+	return static_cast<AthrillMachine *>(machine)->register_device_cleanup(cleanup, context);
 }
 
 void AthrillMachine::set_terminate_machine(AthrillMachine *machine)
@@ -141,6 +193,9 @@ AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, Mach
 	(void)athrill_exchange_thread_machine(machine.get());
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	machine->mpu() = athrill_initial_mpu_address_map;
+#ifdef ATHRILL_TARGET_MPU_INIT
+	target_mpu_init(&machine->mpu());
+#endif
 #endif
 	// Populate the table at runtime to keep the storage zero-initialized.
 	auto &program = machine->loaded_program;

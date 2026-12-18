@@ -163,7 +163,7 @@ void cpuemu_reset(void)
 	auto &clock = AthrillMachine::current().clock;
 	auto &device_clock = clock.device_clock;
 	osdep_elaps_reset(&device_clock);
-	console_input_reset();
+	console_input_reset(&clock.console_input);
 	cpu_init();
 	device_reset(&virtual_cpu, &device_clock);
 	for (CoreIdType i = 0; i < virtual_cpu.core_id_num; i++) {
@@ -345,7 +345,7 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 	Std_ReturnType err;
 
 	if (console_input_pending.load(std::memory_order_relaxed)) {
-		console_input_drain(device_clock.clock);
+		console_input_drain(&clock.console_input, device_clock.clock);
 	}
 	/**
 	 * デバイス実行実行
@@ -1131,7 +1131,7 @@ static void parse_devcfg_environment(TokenStringType* strp)
 	return;
 }
 
-Std_ReturnType MachineConfig::get_devcfg_string(const char* key, char **value)
+Std_ReturnType MachineConfig::get_devcfg_string(const char* key, char **value, bool echo)
 {
 	int i;
 	TokenStringType token;
@@ -1149,7 +1149,9 @@ Std_ReturnType MachineConfig::get_devcfg_string(const char* key, char **value)
 		}
 		parse_devcfg_environment(&device_parameters.param[i].value.body.str);
 		*value = (char*)device_parameters.param[i].value.body.str.str;
-		std::cout << key << " = " << *value << '\n';
+		if (echo) {
+			std::cout << key << " = " << *value << '\n';
+		}
 		return STD_E_OK;
 	}
 	return STD_E_NOENT;

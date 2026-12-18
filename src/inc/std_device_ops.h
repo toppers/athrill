@@ -119,6 +119,9 @@ typedef struct DeviceClockType {
 	 */
 	uint64 	min_intr_interval;
 	std_bool	is_halt;
+#ifdef ATHRILL_TARGET_DEVICE_CONTEXT
+	struct TargetDeviceState *target_device;
+#endif
 } DeviceClockType;
 
 #ifndef ATHRILL_EXT_DEVICE

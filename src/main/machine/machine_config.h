@@ -16,7 +16,7 @@ public:
 	Std_ReturnType load_memmap(const char *path, MemoryAddressMapType *map);
 	Std_ReturnType get_devcfg_value(const char* key, uint32 *value);
 	Std_ReturnType get_devcfg_value_hex(const char* key, uint32 *value);
-	Std_ReturnType get_devcfg_string(const char* key, char **value);
+	Std_ReturnType get_devcfg_string(const char* key, char **value, bool echo = true);
 	Std_ReturnType get_devcfg_string_pair_at(const char *key, uint32 occurrence,
 		char **first, char **second);
 

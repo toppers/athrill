@@ -282,12 +282,11 @@ MpuAddressRegionEnumType mpu_address_region_type_get(AthrillAddrType addr, std_b
 }
 
 
-Std_ReturnType mpu_get_data8(CoreIdType core_id, AthrillAddrType addr, uint8 *data)
+Std_ReturnType mpu_get_data8_for(MpuAddressMapType *map, CoreIdType core_id, AthrillAddrType addr, uint8 *data)
 {
-	MpuAddressMapType *map = &mpu_address_map;
 	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, read_hint), addr, 1U, READ_SEARCH_NAME);
 	if (region == NULL) {
-		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
+		printf("mpu_get_data8():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", addr);
 		return STD_E_SEGV;
 	}
 	if (region->ops->get_data8 == NULL) {
@@ -299,12 +298,17 @@ Std_ReturnType mpu_get_data8(CoreIdType core_id, AthrillAddrType addr, uint8 *da
 	AthrillAddrType paddr = (addr & region->mask);
 	return region->ops->get_data8(region, core_id, paddr, data);
 }
-Std_ReturnType mpu_get_data16(CoreIdType core_id, AthrillAddrType addr, uint16 *data)
+
+Std_ReturnType mpu_get_data8(CoreIdType core_id, AthrillAddrType addr, uint8 *data)
 {
-	MpuAddressMapType *map = &mpu_address_map;
+	return mpu_get_data8_for(&mpu_address_map, core_id, addr, data);
+}
+
+Std_ReturnType mpu_get_data16_for(MpuAddressMapType *map, CoreIdType core_id, AthrillAddrType addr, uint16 *data)
+{
 	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, read_hint), addr, 2U, READ_SEARCH_NAME);
 	if (region == NULL) {
-		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
+		printf("mpu_get_data16():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", addr);
 		return STD_E_SEGV;
 	}
 	if (region->ops->get_data16 == NULL) {
@@ -317,12 +321,16 @@ Std_ReturnType mpu_get_data16(CoreIdType core_id, AthrillAddrType addr, uint16 *
 	return region->ops->get_data16(region, core_id, paddr, data);
 }
 
-Std_ReturnType mpu_get_data32(CoreIdType core_id, AthrillAddrType addr, uint32 *data)
+Std_ReturnType mpu_get_data16(CoreIdType core_id, AthrillAddrType addr, uint16 *data)
 {
-	MpuAddressMapType *map = &mpu_address_map;
+	return mpu_get_data16_for(&mpu_address_map, core_id, addr, data);
+}
+
+Std_ReturnType mpu_get_data32_for(MpuAddressMapType *map, CoreIdType core_id, AthrillAddrType addr, uint32 *data)
+{
 	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, read_hint), addr, 4U, READ_SEARCH_NAME);
 	if (region == NULL) {
-		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
+		printf("mpu_get_data32():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", addr);
 		return STD_E_SEGV;
 	}
 	if (region->ops->get_data32 == NULL) {
@@ -335,10 +343,14 @@ Std_ReturnType mpu_get_data32(CoreIdType core_id, AthrillAddrType addr, uint32 *
 	return region->ops->get_data32(region, core_id, paddr, data);
 }
 
-
-Std_ReturnType mpu_put_data8(CoreIdType core_id, AthrillAddrType addr, uint8 data)
+Std_ReturnType mpu_get_data32(CoreIdType core_id, AthrillAddrType addr, uint32 *data)
 {
-	MpuAddressMapType *map = &mpu_address_map;
+	return mpu_get_data32_for(&mpu_address_map, core_id, addr, data);
+}
+
+
+Std_ReturnType mpu_put_data8_for(MpuAddressMapType *map, CoreIdType core_id, AthrillAddrType addr, uint8 data)
+{
 	Std_ReturnType err;
 	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, write_hint), addr, 1U, "search_region");
 	if (region == NULL) {
@@ -364,12 +376,16 @@ Std_ReturnType mpu_put_data8(CoreIdType core_id, AthrillAddrType addr, uint8 dat
 	return err;
 }
 
-Std_ReturnType mpu_put_data16(CoreIdType core_id, AthrillAddrType addr, uint16 data)
+Std_ReturnType mpu_put_data8(CoreIdType core_id, AthrillAddrType addr, uint8 data)
 {
-	MpuAddressMapType *map = &mpu_address_map;
+	return mpu_put_data8_for(&mpu_address_map, core_id, addr, data);
+}
+
+Std_ReturnType mpu_put_data16_for(MpuAddressMapType *map, CoreIdType core_id, AthrillAddrType addr, uint16 data)
+{
 	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, write_hint), addr, 2U, "search_region");
 	if (region == NULL) {
-		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
+		printf("mpu_put_data16():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", addr);
 		return STD_E_SEGV;
 	}
 	if (region->ops->put_data16 == NULL) {
@@ -386,12 +402,16 @@ Std_ReturnType mpu_put_data16(CoreIdType core_id, AthrillAddrType addr, uint16 d
 	return region->ops->put_data16(region, core_id, paddr, data);
 }
 
-Std_ReturnType mpu_put_data32(CoreIdType core_id, AthrillAddrType addr, uint32 data)
+Std_ReturnType mpu_put_data16(CoreIdType core_id, AthrillAddrType addr, uint16 data)
 {
-	MpuAddressMapType *map = &mpu_address_map;
+	return mpu_put_data16_for(&mpu_address_map, core_id, addr, data);
+}
+
+Std_ReturnType mpu_put_data32_for(MpuAddressMapType *map, CoreIdType core_id, AthrillAddrType addr, uint32 data)
+{
 	MpuAddressRegionType *region = search_region(map, REGION_HINT(map, write_hint), addr, 4U, "search_region");
 	if (region == NULL) {
-		printf("%s():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", __FUNCTION__, addr);
+		printf("mpu_put_data32():addr=0x%" ATHRILL_ADDR_HEX_FORMAT "\n", addr);
 		return STD_E_SEGV;
 	}
 	if (region->ops->put_data32 == NULL) {
@@ -406,6 +426,11 @@ Std_ReturnType mpu_put_data32(CoreIdType core_id, AthrillAddrType addr, uint32 d
 	}
 	AthrillAddrType paddr = (addr & region->mask);
 	return region->ops->put_data32(region, core_id, paddr, data);
+}
+
+Std_ReturnType mpu_put_data32(CoreIdType core_id, AthrillAddrType addr, uint32 data)
+{
+	return mpu_put_data32_for(&mpu_address_map, core_id, addr, data);
 }
 
 

@@ -6,6 +6,7 @@
 extern "C" {
 #include "cpu.h"
 #include "std_device_ops.h"
+#include "console_input_buffer.h"
 }
 
 class alignas(128) MachineClock final {
@@ -18,6 +19,7 @@ public:
 	void set_end_clock(uint64 clock) { end_clock = clock; }
 
 	DeviceClockType device_clock{};
+	ConsoleInputBuffer console_input{};
 	AthrillAddrType entry_addr = 0U;
 	uint32 max_batch_clocks = 0U;
 	uint32 real_time = 0U;
