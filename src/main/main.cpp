@@ -191,7 +191,7 @@ int main(int argc, const char *argv[])
 		return 1;
 	}
 	MachineError error;
-	machine = AthrillMachine::create(*opt, error);
+	machine = AthrillMachine::create_process(*opt, error);
 	if (machine == nullptr) {
 		return error.exit_status;
 	}

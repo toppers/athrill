@@ -3,16 +3,19 @@
 #include "target_console_input.h"
 
 #include <atomic>
+#include <algorithm>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <mutex>
 #include <utility>
 
 extern "C" {
 #include "athrill_memory.h"
 #include "file_address_mapping.h"
 #include "loader/loader.h"
+#include "symbol_ops.h"
 }
 #include "hakoniwa/athrill_hakoniwa.h"
 
@@ -20,6 +23,28 @@ void *athrill_mem_alloc(uint32 size)
 {
 	return athrill_mem_alloc_from(&virtual_cpu.memory, size);
 }
+
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+void *athrill_debug_array_realloc(void *pointer, size_t size)
+{
+	auto &machine = AthrillMachine::current();
+	if (machine.is_process()) {
+		return realloc(pointer, size);
+	}
+	auto &arrays = machine.debug_arrays;
+	auto found = std::find(arrays.begin(), arrays.end(), pointer);
+	void *data = realloc(pointer, size);
+	if (data != nullptr) {
+		if (found != arrays.end()) {
+			*found = data;
+		}
+		else {
+			arrays.push_back(data);
+		}
+	}
+	return data;
+}
+#endif
 
 BusAccessLog *athrill_bus_access_log(void)
 {
@@ -109,6 +134,46 @@ void AthrillMachine::cleanup_device_at_exit()
 	process_machine.device_cleanup(process_machine.device_cleanup_context);
 }
 
+void AthrillMachine::set_output(FILE *console_stream, FILE *diagnostic_stream)
+{
+	console = console_stream;
+	diagnostics = diagnostic_stream != nullptr ? diagnostic_stream : stderr;
+}
+
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+FILE *athrill_machine_diagnostics(void *machine)
+{
+	return static_cast<AthrillMachine *>(machine)->diagnostic_stream();
+}
+#endif
+
+FILE *AthrillMachine::console_stream(uint32 channel) const
+{
+	return console != nullptr ? console : (channel == 0U ? stdout : stderr);
+}
+
+int athrill_machine_console_write(void *machine, unsigned int channel, unsigned char data)
+{
+	FILE *stream = static_cast<AthrillMachine *>(machine)->console_stream(channel);
+	fputc(data, stream);
+	fflush(stream);
+	return 0;
+}
+
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+int athrill_machine_is_process(void *machine)
+{
+	return static_cast<AthrillMachine *>(machine)->is_process();
+}
+#endif
+
+void AthrillMachine::request_stop()
+{
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	clock.stop_requested.store(true, std::memory_order_relaxed);
+#endif
+}
+
 int AthrillMachine::register_device_cleanup(void (*cleanup)(void *), void *context)
 {
 	if (device_cleanup != nullptr) {
@@ -116,7 +181,7 @@ int AthrillMachine::register_device_cleanup(void (*cleanup)(void *), void *conte
 	}
 	device_cleanup = cleanup;
 	device_cleanup_context = context;
-	if (std::atexit(cleanup_device_at_exit) != 0) {
+	if (is_process() && std::atexit(cleanup_device_at_exit) != 0) {
 		device_cleanup = nullptr;
 		device_cleanup_context = nullptr;
 		return -1;
@@ -148,23 +213,45 @@ void athrill_bind_terminate_thread(void)
 namespace {
 class ScopedMachineBinding final {
 public:
-	explicit ScopedMachineBinding(AthrillMachine *machine)
-		: previous(athrill_exchange_thread_machine(machine)) {}
-	~ScopedMachineBinding() { (void)athrill_exchange_thread_machine(previous); }
+	explicit ScopedMachineBinding(AthrillMachine *machine, bool keep = false)
+		: previous(athrill_exchange_thread_machine(machine)), restore(!keep) {}
+	~ScopedMachineBinding()
+	{
+		if (restore) {
+			(void)athrill_exchange_thread_machine(previous);
+		}
+	}
 
 	ScopedMachineBinding(const ScopedMachineBinding &) = delete;
 	ScopedMachineBinding &operator=(const ScopedMachineBinding &) = delete;
 
 private:
 	void *previous;
+	bool restore;
 };
 }
 
-static bool claim_machine_slot()
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+static uint32 next_machine_index;
+#endif
+
+static bool claim_machine_slot(bool process, uint32 &index)
 {
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	static bool exclusive = false;
+	if (exclusive || (process && next_machine_index != 0U)) {
+		return false;
+	}
+	exclusive = process;
+	index = next_machine_index;
+	return true;
+#else
+	(void)process;
+	index = 0U;
 	// The legacy globals cannot be reused, even after a failed create.
 	static std::atomic_flag claimed = ATOMIC_FLAG_INIT;
 	return !claimed.test_and_set(std::memory_order_relaxed);
+#endif
 }
 
 // Hakoniwa's reset callback has no context argument.
@@ -177,6 +264,55 @@ static int hakoniwa_reset_athrill()
 
 void AthrillMachine::Release::operator()(AthrillMachine *machine) const
 {
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (!machine->is_process()) {
+		ScopedMachineBinding binding(machine);
+		if (machine->device_cleanup != nullptr) {
+			machine->device_cleanup(machine->device_cleanup_context);
+		}
+		if (machine->initialized) {
+			target_machine_destroy();
+		}
+		auto &map = machine->mpu();
+		for (uint32 i = 0; i < map.dynamic_map_num; i++) {
+			auto &region = map.dynamic_map[i];
+			if (region.type == READONLY_MEMORY || region.type == GLOBAL_MEMORY) {
+				free(region.data);
+			}
+		}
+		free(map.dynamic_map);
+		auto &memmap = machine->config.memory_map;
+		free(memmap.rom);
+		free(memmap.ram);
+		free(memmap.dev);
+		auto &symbols = machine->loaded_program.symbols;
+		free(symbols.func);
+		free(symbols.gl);
+		free(symbols.func_index.order);
+		free(symbols.func_index.max_end);
+		free(symbols.gl_index.order);
+		free(symbols.gl_index.max_end);
+		auto &hash = machine->loaded_program.hash;
+		for (auto &list : hash.lists) {
+			while (list.next != nullptr) {
+				auto *entry = list.next;
+				list.next = entry->list;
+				free(entry);
+			}
+		}
+		for (auto pointer : machine->debug_arrays) {
+			free(pointer);
+		}
+		auto *entry = machine->cpu().memory.currp;
+		while (entry != nullptr) {
+			auto *next = static_cast<AthrillMemEntryType *>(entry->next);
+			free(entry);
+			entry = next;
+		}
+		delete machine;
+		return;
+	}
+#endif
 	if (hakoniwa_machine == machine) {
 		hakoniwa_machine = nullptr;
 	}
@@ -189,14 +325,57 @@ void AthrillMachine::Release::operator()(AthrillMachine *machine) const
 
 AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, MachineError &error)
 {
-	if (!claim_machine_slot()) {
+	return create_impl(options, error, false);
+}
+
+AthrillMachine::Handle AthrillMachine::create_process(const CmdOptionType &options, MachineError &error)
+{
+	return create_impl(options, error, true);
+}
+
+AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options, MachineError &error, bool process)
+{
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	// Loading also writes the process's formatted startup log.
+	static std::mutex creation_mutex;
+	std::lock_guard<std::mutex> lock(creation_mutex);
+#else
+	process = true;
+#endif
+	uint32 index;
+	if (!claim_machine_slot(process, index)) {
 		error = { MachineError::Code::not_supported, 1 };
 		return nullptr;
 	}
 
-	Handle machine(&process_machine);
-	machine->machine_index = 0U;
-	(void)athrill_exchange_thread_machine(machine.get());
+	Handle machine(process ? &process_machine : new AthrillMachine);
+	machine->machine_index = index;
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	machine->clock.process = process;
+#endif
+	ScopedMachineBinding binding(machine.get(), process);
+	if (!process) {
+		if (options.core_id_num > CPU_CONFIG_CORE_NUM) {
+			fprintf(stderr, "ERROR: -c exceeds the target's core count\n");
+			error = { MachineError::Code::configuration, 1 };
+			return nullptr;
+		}
+		const char *unsupported = nullptr;
+		if (options.is_interaction || options.is_remote || options.gdb_port != 0U) {
+			unsupported = "-i/-r/-g";
+		}
+		else if (options.hakoniwa_asset_name != nullptr) {
+			unsupported = "--hakoniwa";
+		}
+		else if (options.fifocfgpath != nullptr) {
+			unsupported = "-p";
+		}
+		if (unsupported != nullptr) {
+			fprintf(stderr, "ERROR: %s is unavailable for multiple machines\n", unsupported);
+			error = { MachineError::Code::not_supported, 1 };
+			return nullptr;
+		}
+	}
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	machine->mpu() = athrill_initial_mpu_address_map;
 #ifdef ATHRILL_TARGET_MPU_INIT
@@ -233,6 +412,37 @@ AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, Mach
 			return nullptr;
 		}
 	}
+	if (!process) {
+		char *value;
+		char *first;
+		char *second;
+		for (uint32 i = 0; i < 32; i++) {
+			char key[64];
+			snprintf(key, sizeof(key), "DEVICE_CONFIG_DEVICE_PLUGIN_%u", i);
+			if (machine->config.get_devcfg_string(key, &value, false) == STD_E_OK) {
+				fprintf(stderr, "ERROR: %s is unavailable for multiple machines\n", key);
+				error = { MachineError::Code::not_supported, 1 };
+				return nullptr;
+			}
+		}
+		if (machine->config.get_devcfg_string_pair_at("DEVICE_CONFIG_HOST_FUNCTION", 0, &first, &second) == STD_E_OK) {
+			fprintf(stderr, "ERROR: DEVICE_CONFIG_HOST_FUNCTION is unavailable for multiple machines\n");
+			error = { MachineError::Code::not_supported, 1 };
+			return nullptr;
+		}
+		const char *keys[] = {
+			"DEVICE_CONFIG_DEVICE_PLUGIN", "DEVICE_CONFIG_HOST_FUNCTION_LIBRARY",
+			"DEVICE_CONFIG_STM32_SENSOR_DEVICE", "HAKO_SENSOR_DEVICE_ASSET",
+			"HAKO_AIRCRAFT_CONFIG_PATH"
+		};
+		for (auto key : keys) {
+			if (machine->config.get_devcfg_string(key, &value, false) == STD_E_OK) {
+				fprintf(stderr, "ERROR: %s is unavailable for multiple machines\n", key);
+				error = { MachineError::Code::not_supported, 1 };
+				return nullptr;
+			}
+		}
+	}
 	if (options.memfilepath != nullptr) {
 		if (cpuemu_load_memmap(options.memfilepath, &machine->config.memory_map) != STD_E_OK) {
 			error = { MachineError::Code::configuration, -1 };
@@ -253,26 +463,63 @@ AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, Mach
 			error = { MachineError::Code::load, -1 };
 			return nullptr;
 		}
+		if (!process) {
+			const char *names[] = { "athrill_device_func_call", "athrill_device_raise_interrupt" };
+			for (auto name : names) {
+				uint32 size;
+				AthrillAddrType address;
+				if (symbol_get_gl(const_cast<char *>(name), strlen(name), &address, &size) >= 0) {
+					fprintf(stderr, "ERROR: %s is unavailable for multiple machines\n", name);
+					error = { MachineError::Code::not_supported, 1 };
+					return nullptr;
+				}
+			}
+		}
 		file_address_mapping_init();
 	}
 
 	cpuemu_set_entry_addr(entry_addr);
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (!process) {
+		next_machine_index++;
+	}
+#endif
 	error = { MachineError::Code::none, 0 };
 	return machine;
 }
 
-void AthrillMachine::start_debugger()
+MachineError AthrillMachine::start_debugger()
 {
+	if (!is_process()) {
+		fprintf(stderr, "ERROR: -i/-g is unavailable for multiple machines\n");
+		return { MachineError::Code::not_supported, 1 };
+	}
 	ScopedMachineBinding binding(this);
 	// The legacy CPU initializer takes a void pointer but only reads options.
 	cpuemu_init(cpuemu_thread_run, const_cast<CmdOptionType *>(options));
+	return { MachineError::Code::none, 0 };
 }
 
 MachineError AthrillMachine::start_background()
 {
 	ScopedMachineBinding binding(this);
 	const auto &options = *this->options;
+	#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (!is_process()) {
+		static std::once_flag message;
+		std::call_once(message, [] {
+			fprintf(stderr, "INFO: JIT (DEVICE_CONFIG_STM32_JIT) is disabled for multiple machines\n");
+		});
+	}
+#endif
 	cpuemu_init(NULL, const_cast<CmdOptionType *>(&options));
+	initialized = true;
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (!is_process() && clock.device_clock.target_device->failed) {
+		clock.failed = true;
+		return { MachineError::Code::configuration, 1 };
+	}
+#endif
 	cpuemu_set_cpu_end_clock(options.hakoniwa_asset_name != nullptr && options.timeout == 0
 		? ULLONG_MAX : options.timeout);
 	if (options.hakoniwa_asset_name != nullptr) {
@@ -290,15 +537,40 @@ MachineError AthrillMachine::start_background()
 	return { MachineError::Code::none, 0 };
 }
 
-void AthrillMachine::run()
+int AthrillMachine::run()
 {
+	if (!is_process() && !initialized) {
+		return 1;
+	}
 	ScopedMachineBinding binding(this);
 	(void)cpuemu_thread_run(NULL);
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (!is_process()) {
+		target_machine_finish();
+		return clock.failed ? 1 : 0;
+	}
+#endif
+	return 0;
 }
 
 int AthrillMachine::reset()
 {
 	ScopedMachineBinding binding(this);
+	if (!is_process()) {
+		if (!initialized || options->is_binary_data
+			|| elf_reload(options->load_file.data, options->load_file.size, &config.memory_map) != STD_E_OK) {
+			return 1;
+		}
+		cpuemu_reset();
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+		clock.stop_requested.store(false, std::memory_order_relaxed);
+		clock.failed = clock.device_clock.target_device->failed;
+		if (clock.failed) {
+			return 1;
+		}
+#endif
+		return 0;
+	}
 	if (hakoniwa_memmap == nullptr || elf_reload(hakoniwa_elf_data, hakoniwa_elf_size, hakoniwa_memmap) != STD_E_OK) {
 		return 1;
 	}

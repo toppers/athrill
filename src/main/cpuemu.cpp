@@ -110,7 +110,9 @@ void cpuemu_init(void *(*cpu_run)(void *), void *opt)
 	auto &device_clock = machine.clock.device_clock;
 	CmdOptionType *copt = (CmdOptionType*)opt;
 	CoreIdType i;
-	dbg_log_init((char*)"./log.txt");
+	if (machine.is_process()) {
+		dbg_log_init((char*)"./log.txt");
+	}
 	if (copt->core_id_num > 0) {
 		virtual_cpu.core_id_num = copt->core_id_num;
 	}
@@ -126,8 +128,10 @@ void cpuemu_init(void *(*cpu_run)(void *), void *opt)
 		exit(1);
 	}
 	device_init(&virtual_cpu, &device_clock);
-	cputhr_control_init();
-	cpuctrl_init();
+	if (machine.is_process()) {
+		cputhr_control_init();
+		cpuctrl_init();
+	}
 	if (cpu_run != NULL) {
 		machine.config.is_cui_mode = TRUE;
 		for (i = 0; i < cpu_config_get_core_id_num(); i++) {
@@ -139,7 +143,9 @@ void cpuemu_init(void *(*cpu_run)(void *), void *opt)
 		machine.config.is_cui_mode = FALSE;
 	}
 #ifdef EXDEV_ENABLE
-	device_init_athrill_device();
+	if (machine.is_process()) {
+		device_init_athrill_device();
+	}
 #endif /* EXDEV_ENABLE */
 	return;
 }
@@ -320,6 +326,13 @@ std_bool MachineClock::run_batch(CpuType &cpu)
 	if (budget > 1U) {
 		if ((cpu_supply_clocks_for(&cpu, 0, budget - 1U, &device_clock.clock, &n) != STD_E_OK)
 			&& (cpu_illegal_access(0) == FALSE)) {
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+			if (!is_process()) {
+				printf("CPU(pc=0x%" ATHRILL_ADDR_HEX_FORMAT ") Exception!!\n", cpu_get_pc(&cpu.cores[0].core));
+				failed = true;
+				return FALSE;
+			}
+#endif
 			std::cout << "CPU(pc=0x" << std::hex << cpu_get_pc(&cpu.cores[0].core) << std::dec << ") Exception!!\n";
 			fflush(stdout);
 			exit(1);
@@ -344,17 +357,25 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 	CoreIdType i = 0;
 	Std_ReturnType err;
 
-	if (console_input_pending.load(std::memory_order_relaxed)) {
+	if (clock.is_process() && console_input_pending.load(std::memory_order_relaxed)) {
 		console_input_drain(&clock.console_input, device_clock.clock);
 	}
 	/**
 	 * デバイス実行実行
 	 */
 #ifdef EXDEV_ENABLE
-	device_supply_clock_athrill_device();
+	if (clock.is_process()) {
+		device_supply_clock_athrill_device();
+	}
 #endif /* EXDEV_ENABLE */
 	device_supply_clock(&device_clock);
-	if (athrill_hakoniwa_stage(device_clock.clock, cpu.cpu_freq,
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (device_clock.target_device->failed) {
+		clock.failed = true;
+		return TRUE;
+	}
+#endif
+	if (clock.is_process() && athrill_hakoniwa_stage(device_clock.clock, cpu.cpu_freq,
 		&device_clock.min_intr_interval) == FALSE) {
 		return TRUE;
 	}
@@ -369,6 +390,13 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 
 		err = cpu_supply_clock_for(&cpu, i);
 		if ((err != STD_E_OK) && (cpu_illegal_access(i) == FALSE)) {
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+			if (!clock.is_process()) {
+				printf("CPU(pc=0x%" ATHRILL_ADDR_HEX_FORMAT ") Exception!!\n", cpu_get_pc(&cpu.cores[i].core));
+				clock.failed = true;
+				return TRUE;
+			}
+#endif
 			std::cout << "CPU(pc=0x" << std::hex << cpu_get_pc(&cpu.cores[i].core) << std::dec << ") Exception!!\n";
 			fflush(stdout);
 			exit(1);
@@ -564,8 +592,10 @@ void *cpuemu_thread_run(void* arg)
 	 * SIGTERM is handled here, between two steps, so that the external
 	 * devices are never cleaned up while this loop is still using them.
 	 */
-	osdep_terminate_from_main_loop();
-	if (config.is_cui_mode == FALSE) {
+	if (machine.is_process()) {
+		osdep_terminate_from_main_loop();
+	}
+	if (machine.is_process() && config.is_cui_mode == FALSE) {
 		uint32 console_stdin = 1U;
 
 		(void)config.get_devcfg_value("DEVICE_CONFIG_CONSOLE_STDIN", &console_stdin);
@@ -592,6 +622,13 @@ static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const
 
 	clock.start_timing();
 	while (TRUE) {
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+		if (!clock.is_process()) {
+			if (*clockp >= end_clock || clock.failed || clock.stop_requested.load(std::memory_order_relaxed)) {
+				return;
+			}
+		}
+#endif
 		if ((*clockp)>= end_clock) {
 			osdep_console_input_restore();
 			dbg_log_sync();
@@ -600,7 +637,9 @@ static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const
 			fflush(stdout);
 			cpuemu_exit_with_cleanup(1);
 		}
-		osdep_handle_terminate_request();
+		if (clock.is_process()) {
+			osdep_handle_terminate_request();
+		}
 		const std_bool is_halt = step(clock, cpu, core_id_num, debug_options, symbols);
 
 		if ((enable_skip == TRUE) && (is_halt == TRUE)
@@ -609,7 +648,13 @@ static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const
 			/*
 			 * CPU is halted: jump to the next device interrupt.
 			 */
-			cpuemu_sync_skipped_clock(device_clock, cpu.cpu_freq, debug_options);
+			if (clock.is_process()) {
+				cpuemu_sync_skipped_clock(device_clock, cpu.cpu_freq, debug_options);
+			}
+			else {
+				osdep_sync_skipped_clock(device_clock.min_intr_interval, cpu.cpu_freq,
+					debug_options.enable_sync_time, 0U);
+			}
 			device_clock.clock += device_clock.min_intr_interval;
 		}
 		else {
@@ -908,6 +953,14 @@ Std_ReturnType MachineConfig::load_memmap(const char *path, MemoryAddressMapType
 			err = STD_E_INVALID;	/* token_split() set err to STD_E_OK */
 			goto errdone;
 		}
+		if (!AthrillMachine::current().is_process()
+			&& (!strcmp("DEV", (char*)memory_config_tokens.array[0].body.str.str)
+				|| !strcmp("MMAP", (char*)memory_config_tokens.array[0].body.str.str)
+				|| !strcmp("MALLOC", (char*)memory_config_tokens.array[0].body.str.str))) {
+			std::cerr << "ERROR: memory configuration " << memory_config_tokens.array[0].body.str.str
+				<< " is unavailable for multiple machines\n";
+			goto errdone;
+		}
 		if (!strcmp("ROM", (char*)memory_config_tokens.array[0].body.str.str)) {
 			std::cout << "ROM";
 			map->rom_num++;
@@ -1043,7 +1096,12 @@ Std_ReturnType MachineConfig::load_memmap(const char *path, MemoryAddressMapType
 			continue;
 		}
 		memp->start = (AthrillAddrType)memory_config_tokens.array[1].body.hex.value;
-		std::cout << " : START=0x" << std::hex << memp->start << std::dec << " SIZE=" << memp->size << '\n';
+		if (AthrillMachine::current().is_process()) {
+			std::cout << " : START=0x" << std::hex << memp->start << std::dec << " SIZE=" << memp->size << '\n';
+		}
+		else {
+			printf(" : START=0x%" ATHRILL_ADDR_HEX_FORMAT " SIZE=%" ATHRILL_ADDR_DEC_FORMAT "\n", memp->start, memp->size);
+		}
 	}
 
 	file_close(&memory_config_file);

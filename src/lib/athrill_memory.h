@@ -23,6 +23,14 @@ extern "C" {
 #endif
 
 void *athrill_mem_alloc(uint32 size);
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+void *athrill_debug_array_realloc(void *pointer, size_t size);
+#else
+static inline void *athrill_debug_array_realloc(void *pointer, size_t size)
+{
+	return realloc(pointer, size);
+}
+#endif
 
 #ifdef __cplusplus
 }

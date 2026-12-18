@@ -6,6 +6,7 @@
 #include <string.h>
 #include "assert.h"
 #include "mpu_malloc.h"
+#include "athrill_machine_thread.h"
 #ifdef EXDEV_ENABLE
 #include "athrill_device.h"
 #include "athrill_exdev.h"
@@ -139,7 +140,15 @@ uint8 *mpu_address_set_rom_ram(MpuAddressGetType getType, AthrillAddrType addr, 
 		if (getType == MpuAddressGetType_ROM) {
 			map->dynamic_map[map->dynamic_map_num -1].type = READONLY_MEMORY;
 			map->dynamic_map[map->dynamic_map_num -1].size = size;
-			map->dynamic_map[map->dynamic_map_num -1].data = malloc(size);
+			#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+			if (!athrill_machine_is_process(athrill_current_thread_machine())) {
+				map->dynamic_map[map->dynamic_map_num -1].data = calloc(1U, size);
+			}
+			else
+#endif
+			{
+				map->dynamic_map[map->dynamic_map_num -1].data = malloc(size);
+			}
 		}
 		else if (getType == MpuAddressGetType_RAM) {
 			map->dynamic_map[map->dynamic_map_num -1].type = GLOBAL_MEMORY;

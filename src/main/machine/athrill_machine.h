@@ -2,11 +2,14 @@
 #define ATHRILL_MACHINE_H
 
 #include <memory>
+#include <cstdio>
+#include <vector>
 
 #include "machine_clock.h"
 #include "machine_config.h"
 
 #include "athrill_machine_program.h"
+#include "athrill_memory.h"
 
 extern "C" {
 #include "symbol_ops_state.h"
@@ -49,6 +52,19 @@ public:
 	// Section and DWARF tables borrow the ELF buffer in options.load_file,
 	// including across a Hakoniwa reload, which restores guest bytes.
 	static Handle create(const CmdOptionType &options, MachineError &error);
+	// The CLI owns the process and its exit handlers, even in a multi-instance build.
+	static Handle create_process(const CmdOptionType &options, MachineError &error);
+	bool is_process() const { return clock.is_process(); }
+	// For independently run machines, set before starting.
+	// Streams remain owned by the caller.
+	void set_output(FILE *console, FILE *diagnostics);
+	FILE *console_stream(uint32 channel) const;
+	FILE *diagnostic_stream() const { return diagnostics != nullptr ? diagnostics : stderr; }
+	// May be called from another thread. The caller then joins the run thread.
+	void request_stop();
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	friend void *athrill_debug_array_realloc(void *pointer, size_t size);
+#endif
 	uint32 index() const { return machine_index; }
 	static void set_terminate_machine(AthrillMachine *machine);
 	int register_device_cleanup(void (*cleanup)(void *), void *context);
@@ -67,11 +83,13 @@ public:
 	AthrillMachine(AthrillMachine &&) = delete;
 	AthrillMachine &operator=(AthrillMachine &&) = delete;
 
-	void start_debugger();
+	MachineError start_debugger();
 	MachineError start_background();
-	// The CPU loop exits the process at the end clock.
-	void run();
-	// Reload the image and reset the CPU for Hakoniwa.
+	// Call start_background first. Runs synchronously.
+	// Join the executing thread before releasing the handle.
+	// The process machine exits at the end clock.
+	int run();
+	// Reload the image and reset the CPU, with execution stopped.
 	int reset();
 	MachineClock clock;
 	MachineConfig config;
@@ -81,7 +99,14 @@ private:
 	AthrillMachine() = default;
 	~AthrillMachine() = default;
 	static AthrillMachine process_machine;
+	static Handle create_impl(const CmdOptionType &, MachineError &, bool process);
+	FILE *console = nullptr;
+	FILE *diagnostics = nullptr;
 	uint32 machine_index = 0U;
+	bool initialized = false;
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	std::vector<void *> debug_arrays;
+#endif
 	static void cleanup_device_at_exit();
 	void (*device_cleanup)(void *) = nullptr;
 	void *device_cleanup_context = nullptr;

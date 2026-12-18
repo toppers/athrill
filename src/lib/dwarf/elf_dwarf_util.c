@@ -54,7 +54,7 @@ void elf_array_realloc(ElfPointerArrayType *array)
 	void *new_ptr;
 	if (array->current_array_size >= array->max_array_size) {
 		array->max_array_size += ELF_POINTER_ARRAY_SIZE_UNIT;
-		new_ptr = realloc(array->data, (array->max_array_size * sizeof(void*)));
+		new_ptr = athrill_debug_array_realloc(array->data, (array->max_array_size * sizeof(void*)));
 		ASSERT(new_ptr != NULL);
 		array->data = new_ptr;
 	}
@@ -105,7 +105,7 @@ void dwarf_uint32_array_realloc(DwarfUint32ArrayType *array)
 
 	if (array->current_array_size >= array->max_array_size) {
 		array->max_array_size += DWARF_ARRAY_SIZE_UNIT32;
-		new_ptr = realloc(array->data, (array->max_array_size * sizeof(uint32)));
+		new_ptr = athrill_debug_array_realloc(array->data, (array->max_array_size * sizeof(uint32)));
 		ASSERT(new_ptr != NULL);
 		array->data = new_ptr;
 	}

@@ -2,6 +2,7 @@
 #define ATHRILL_MACHINE_CLOCK_H
 
 #include <chrono>
+#include <atomic>
 
 extern "C" {
 #include "cpu.h"
@@ -18,6 +19,18 @@ public:
 	uint64 get_end_clock() const { return end_clock; }
 	void set_end_clock(uint64 clock) { end_clock = clock; }
 
+	bool is_process() const {
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+		return process;
+#else
+		return true;
+#endif
+	}
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	bool process = true;
+	std::atomic<bool> stop_requested{false};
+	bool failed = false;
+#endif
 	DeviceClockType device_clock{};
 	ConsoleInputBuffer console_input{};
 	AthrillAddrType entry_addr = 0U;
