@@ -1,28 +1,27 @@
 #include <algorithm>
 #include <chrono>
+#include <system_error>
 #include <thread>
 
 #include "console_input.h"
-#include "console_input_buffer.h"
+#include "console_endpoint.h"
 #include "osdep.h"
 #include "osdep_thread.h"
 #include "target_console_input.h"
 
-static constexpr uint32 ring_capacity = 4096U;
-static uint8 input_ring[ring_capacity];
-static std::atomic<uint32> ring_read{0U};
-static std::atomic<uint32> ring_write{0U};
-std::atomic<bool> console_input_pending{false};
-
 static_assert(std::atomic<uint32>::is_always_lock_free, "Console ring indices must be lock-free");
 static_assert(std::atomic<bool>::is_always_lock_free, "Console pending flag must be lock-free");
 
-static void *console_input_reader(void *arg)
+void ConsoleInputQueue::read_input(bool process)
 {
-	uint32 write = 0U;
+	uint32 write = ring_write.load(std::memory_order_relaxed);
 
-	(void)arg;
 	for (;;) {
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+		if (!process && stopping.load(std::memory_order_relaxed)) {
+			break;
+		}
+#endif
 		uint32 used = write - ring_read.load(std::memory_order_acquire);
 		if (used == ring_capacity) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -30,36 +29,133 @@ static void *console_input_reader(void *arg)
 		}
 		uint32 offset = write % ring_capacity;
 		uint32 size = std::min<uint32>(ring_capacity - used, ring_capacity - offset);
-		uint32 count = osdep_console_input_read(&input_ring[offset], size);
+		uint32 count;
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+		if (!process) {
+			int result = osdep_console_input_read_group(&input_ring[offset], size);
+			if (result < 0) {
+				continue;
+			}
+			count = static_cast<uint32>(result);
+		}
+		else
+#else
+		(void)process;
+#endif
+		{
+			count = osdep_console_input_read(&input_ring[offset], size);
+		}
 		if (count == 0U) {
 			break;
 		}
 		write += count;
 		ring_write.store(write, std::memory_order_release);
-		console_input_pending.store(true, std::memory_order_release);
+		input_pending.store(true, std::memory_order_release);
 	}
 	osdep_console_input_restore();
+}
+
+void *ConsoleInputQueue::process_reader(void *arg)
+{
+	static_cast<ConsoleInputQueue *>(arg)->read_input(true);
 	return nullptr;
 }
 
-void console_input_start(void)
+void ConsoleInputQueue::start_process()
 {
 	osdep_thread_t thread;
 
 	if (osdep_console_input_open() == FALSE) {
 		return;
 	}
-	if (osdep_thread_create(&thread, console_input_reader, nullptr) != 0) {
+	if (osdep_thread_create(&thread, process_reader, this) != 0) {
 		osdep_console_input_restore();
 		return;
 	}
 	osdep_thread_detach(thread);
 }
 
-void console_input_drain(ConsoleInputBuffer *buffer, uint64 clock)
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+uint32 ConsoleInputQueue::available() const
+{
+	return ring_capacity - (ring_write.load(std::memory_order_relaxed) - ring_read.load(std::memory_order_acquire));
+}
+
+uint32 ConsoleInputQueue::enqueue(const uint8 *data, uint32 size)
+{
+	// The endpoint serializes the socket and keyboard producers.
+	uint32 write = ring_write.load(std::memory_order_relaxed);
+	size = std::min(size, available());
+	if (size == 0U) {
+		return 0U;
+	}
+	for (uint32 i = 0; i < size; i++) {
+		input_ring[(write + i) % ring_capacity] = data[i];
+	}
+	ring_write.store(write + size, std::memory_order_release);
+	input_pending.store(true, std::memory_order_release);
+	return size;
+}
+
+void ConsoleInputQueue::read_group(ConsoleEndpoint *endpoint)
+{
+	if (endpoint == nullptr) {
+		read_input(false);
+		return;
+	}
+	uint8 data[ring_capacity];
+	while (!stopping.load(std::memory_order_relaxed)) {
+		const uint32 size = std::min<uint32>(sizeof(data), endpoint->keyboard_capacity());
+		if (size == 0U) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			continue;
+		}
+		const int count = osdep_console_input_read_group(data, size);
+		if (count == 0) {
+			break;
+		}
+		if (count > 0) {
+			const uint32 received = static_cast<uint32>(count);
+			uint32 offset = 0U;
+			// Detach may have changed the available space since the read began.
+			while (offset < received && !stopping.load(std::memory_order_relaxed)) {
+				offset += endpoint->keyboard_input(data + offset, received - offset);
+				if (offset < received) {
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				}
+			}
+		}
+	}
+	osdep_console_input_restore();
+}
+
+void ConsoleInputQueue::start_group(ConsoleEndpoint *endpoint)
+{
+	if (osdep_console_input_open_group() == FALSE) {
+		return;
+	}
+	stopping.store(false, std::memory_order_relaxed);
+	try {
+		group_reader = std::thread(&ConsoleInputQueue::read_group, this, endpoint);
+	}
+	catch (const std::system_error &) {
+		osdep_console_input_restore();
+	}
+}
+
+void ConsoleInputQueue::stop_group()
+{
+	if (group_reader.joinable()) {
+		stopping.store(true, std::memory_order_relaxed);
+		group_reader.join();
+	}
+}
+#endif
+
+void ConsoleInputQueue::drain(ConsoleInputBuffer *buffer, uint64 clock)
 {
 	/* Clear before taking the snapshot so a concurrent publish cannot lose its wakeup. */
-	(void)console_input_pending.exchange(false, std::memory_order_acquire);
+	(void)input_pending.exchange(false, std::memory_order_acquire);
 	uint32 read = ring_read.load(std::memory_order_relaxed);
 	uint32 write = ring_write.load(std::memory_order_acquire);
 	if (read == write) {

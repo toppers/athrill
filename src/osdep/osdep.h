@@ -32,6 +32,11 @@ extern void osdep_handle_terminate_request(void);
 extern std_bool osdep_console_input_open(void);
 extern uint32 osdep_console_input_read(uint8 *data, uint32 size);
 extern void osdep_console_input_restore(void);
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+extern std_bool osdep_console_input_open_group(void);
+/* Returns -1 on timeout, 0 on EOF or error, otherwise the byte count. */
+extern int osdep_console_input_read_group(uint8 *data, uint32 size);
+#endif
 extern void osdep_elaps_reset(struct DeviceClockType *clock);
 extern void osdep_elaps_start(struct DeviceClockType *clock);
 extern void osdep_elaps_end(struct DeviceClockType *clock);

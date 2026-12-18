@@ -138,6 +138,27 @@ int main(int argc, const char *argv[])
 	// Register the handle's destructor before any machine exit callbacks.
 	static AthrillMachine::Handle machine;
 	CmdOptionType *opt;
+	bool machine_group_seen = false;
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--machine") == 0) {
+			machine_group_seen = true;
+		}
+		if (strcmp(argv[i], "--console-port") == 0 || strncmp(argv[i], "--console-port=", 15) == 0) {
+			if (!machine_groups_supported()) {
+				std::cerr << "ERROR: --console-port requires ATHRILL_ENABLE_MULTI_INSTANCE=ON and ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE\n";
+			}
+			else if (machine_group_seen) {
+				std::cerr << "ERROR: --console-port must precede the first --machine\n";
+			}
+			else if (!has_machine_groups(argc, argv)) {
+				std::cerr << "ERROR: --console-port requires --machine\n";
+			}
+			else {
+				continue;
+			}
+			return 1;
+		}
+	}
 	if (has_machine_groups(argc, argv)) {
 		return run_machine_groups(argc, argv);
 	}
@@ -174,7 +195,11 @@ int main(int argc, const char *argv[])
 		std::cout << ' ' << std::left << std::setw(30) << "--disable-conductor" << std::right << " : use an external Hakoniwa conductor.\n";
 		std::cout << ' ' << std::left << std::setw(30) << "--real-sleep-msec <msec>" << std::right << " : sleep <msec> of wall-clock time after every <msec> of simulated time (default: no sleep).\n";
 		if (machine_groups_supported()) {
-			std::cout << "Usage:athrill3 --machine <options> [--machine <options> ...] (optional --console <file>, --log <file> per group)\n";
+#ifdef _WIN32
+			std::cout << "Usage:athrill3 --machine <options> [--machine <options> ...] (optional --console stdio, --console-log <file>, --log <file> per group)\n";
+#else
+			std::cout << "Usage:athrill3 [--console-port <port>] --machine <options> [--machine <options> ...] (optional --console stdio|tcp, --console-log <file>, --log <file> per group)\n";
+#endif
 		}
 		return 0;
 	}

@@ -357,8 +357,8 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 	CoreIdType i = 0;
 	Std_ReturnType err;
 
-	if (clock.is_process() && console_input_pending.load(std::memory_order_relaxed)) {
-		console_input_drain(&clock.console_input, device_clock.clock);
+	if (clock.console_pending.pending()) {
+		clock.console_pending.drain(&clock.console_input, device_clock.clock);
 	}
 	/**
 	 * デバイス実行実行
@@ -600,15 +600,25 @@ void *cpuemu_thread_run(void* arg)
 
 		(void)config.get_devcfg_value("DEVICE_CONFIG_CONSOLE_STDIN", &console_stdin);
 		if ((console_stdin != 0U) && (target_console_input_supported() == TRUE)) {
-			console_input_start();
+			clock.console_pending.start_process();
 		}
 	}
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+	if (!machine.is_process() && clock.console_stdio && target_console_input_supported() == TRUE) {
+		clock.console_pending.start_group(machine.console_endpoint());
+	}
+#endif
 	if (config.is_cui_mode == TRUE) {
 		cpuemu_run<cpuemu_thread_run_dbg>(clock, cpu, core_id_num, debug_options, machine.program()->symbols);
 	}
 	else {
 		cpuemu_run<cpuemu_thread_run_nodbg>(clock, cpu, core_id_num, debug_options, machine.program()->symbols);
 	}
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+	if (!machine.is_process() && clock.console_stdio) {
+		clock.console_pending.stop_group();
+	}
+#endif
 	return NULL;
 }
 

@@ -48,6 +48,16 @@ Targets that implement both console input hooks set `ATHRILL_TARGET_HAS_CONSOLE_
 to `ON` before including `AthrillCore.cmake`. Otherwise the core supplies hooks that
 report console input as unsupported and ignore arrival notifications.
 
+## Several machines in one process
+
+On POSIX, in builds with `ATHRILL_ENABLE_MULTI_INSTANCE=ON`, keyboard input in a
+`--machine` run goes to the machine started with `--console stdio`. With
+`--console-port <port>` before the first `--machine`, every machine's console can
+be reached with `athrill-console --port <port> --machine-id <n>`.
+
+The TCP attach protocol uses one line, `machine <n>` followed by a newline, with
+an `ok` or `error: ...` reply. One client per machine can be attached at a time.
+
 ## Future replay
 
 A future input log could record each byte and its emulated clock stamp. Feeding those
