@@ -11,7 +11,9 @@
 #include "elf_dwarf_variable_type.h"
 #include "elf_dwarf_subprogram_type.h"
 #include "assert.h"
+#include <stdlib.h>
 #include <string.h>
+#include "athrill_memory.h"
 
 ElfPointerArrayType	*dwarf_get_data_types_from(DwarfDataTypeState *state, DwarfDataEnumType type)
 {
@@ -82,6 +84,136 @@ static DwarfDataEnumType get_dataType(DwTagType tag)
 	return ret;
 }
 
+/*
+ * DIE index (#97): .debug_info offset -> DIE and its registered data type.
+ *
+ * Every lookup by DIE offset used to scan the DIEs or the registered types,
+ * which made building the types O(references x DIEs). The table is sized
+ * once from the DIE count (load factor <= 2/3, linear probing) and never
+ * grows, so it is one buffer from athrill_debug_array_realloc(), which the
+ * machine frees with its other debug arrays.
+ */
+static uint32 die_index_hash(const DwarfDataTypeState *state, uint32 offset)
+{
+	return (offset * 2654435761U) % state->die_index_size;
+}
+
+static DwarfDieIndexEntry *die_index_find(const DwarfDataTypeState *state, uint32 offset)
+{
+	uint32 i;
+	DwarfDieIndexEntry *entry;
+
+	if (state->die_index == NULL) {
+		return NULL;
+	}
+	i = die_index_hash(state, offset);
+	for (;;) {
+		entry = &state->die_index[i];
+		if (entry->die == NULL) {
+			return NULL;
+		}
+		if (entry->offset == offset) {
+			return entry;
+		}
+		i++;
+		if (i == state->die_index_size) {
+			i = 0;
+		}
+	}
+}
+
+static void die_index_insert(DwarfDataTypeState *state, ElfDwarfDieType *die)
+{
+	uint32 i = die_index_hash(state, die->offset);
+	DwarfDieIndexEntry *entry;
+
+	for (;;) {
+		entry = &state->die_index[i];
+		if (entry->die == NULL) {
+			entry->offset = die->offset;
+			entry->die = die;
+			entry->dtype = NULL;
+			return;
+		}
+		if (entry->offset == die->offset) {
+			/* offsets are unique in .debug_info: keep the first */
+			return;
+		}
+		i++;
+		if (i == state->die_index_size) {
+			i = 0;
+		}
+	}
+}
+
+static void die_index_build(DwarfDataTypeState *state)
+{
+	int i_cu;
+	int i_die;
+	uint32 count = 0;
+	uint32 size;
+	void *buf;
+	ElfDwarfCompilationUnitHeaderType *cu;
+	ElfPointerArrayType *units = state->units;
+
+	for (i_cu = 0; i_cu < units->current_array_size; i_cu++) {
+		cu = (ElfDwarfCompilationUnitHeaderType *)units->data[i_cu];
+		if (cu->dies != NULL) {
+			count += cu->dies->current_array_size;
+		}
+	}
+	if (count == 0) {
+		return;
+	}
+	size = count + (count / 2U) + 1U;
+	buf = athrill_debug_array_realloc(state->die_index, (size_t)size * sizeof(DwarfDieIndexEntry));
+	ASSERT(buf != NULL);
+	memset(buf, 0, (size_t)size * sizeof(DwarfDieIndexEntry));
+	state->die_index = (DwarfDieIndexEntry *)buf;
+	state->die_index_size = size;
+	state->die_index_ambiguous = FALSE;
+
+	for (i_cu = 0; i_cu < units->current_array_size; i_cu++) {
+		cu = (ElfDwarfCompilationUnitHeaderType *)units->data[i_cu];
+		if (cu->dies == NULL) {
+			continue;
+		}
+		for (i_die = 0; i_die < cu->dies->current_array_size; i_die++) {
+			die_index_insert(state, (ElfDwarfDieType *)cu->dies->data[i_die]);
+		}
+	}
+}
+
+/* The DIE at offset in any unit, or NULL: the index, else a scan. */
+static ElfDwarfDieType *find_die_any_unit(DwarfDataTypeState *state, uint32 offset)
+{
+	int i_cu;
+	int i_die;
+	ElfDwarfCompilationUnitHeaderType *cu;
+	ElfDwarfDieType *die;
+	DwarfDieIndexEntry *entry;
+	ElfPointerArrayType *units;
+
+	if (state->die_index != NULL) {
+		entry = die_index_find(state, offset);
+		return (entry != NULL) ? entry->die : NULL;
+	}
+	units = (state->units != NULL) ? state->units : elf_dwarf_info_get();
+	for (i_cu = 0; i_cu < units->current_array_size; i_cu++) {
+		cu = (ElfDwarfCompilationUnitHeaderType *)units->data[i_cu];
+		if (cu->dies == NULL) {
+			continue;
+		}
+		for (i_die = 0; i_die < cu->dies->current_array_size; i_die++) {
+			die = (ElfDwarfDieType *)cu->dies->data[i_die];
+			if (die->offset == offset) {
+				return die;
+			}
+		}
+	}
+	return NULL;
+}
+
 static void dwarf_search_die_recursive(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	int i_childs;
@@ -141,6 +273,14 @@ ElfDwarfDieType *dwarf_get_die_from(DwarfDataTypeState *state, uint32 offset)
 	ElfDwarfDieType						*die;
 	if (cu == NULL) {
 		return NULL;
+	}
+	if (state->die_index != NULL) {
+		/* only a DIE of the current unit, as the scan below finds */
+		if ((offset < cu->offset) || ((offset - cu->offset) >= (cu->length + 4U))) {
+			return NULL;
+		}
+		die = find_die_any_unit(state, offset);
+		return die;
 	}
 	for (i_die = 0; i_die < cu->dies->current_array_size; i_die++) {
 		die = (ElfDwarfDieType *)cu->dies->data[i_die];
@@ -222,48 +362,34 @@ void dwarf_skip_unknown_attribute(const char *builder, uint32 die_offset, DwAtTy
 Std_ReturnType dwarf_get_real_type_offset_from(DwarfDataTypeState *state, uint32 offset, uint32 *retp)
 {
 	uint32 ret_offset;
-	int i_cu;
-	int i_die;
-	ElfDwarfCompilationUnitHeaderType	*cu;
 	ElfDwarfDieType						*die;
 	DwarfDataEnumType					type;
 	Std_ReturnType err;
 
-	ElfPointerArrayType *compilation_unit_set = state->units != NULL ? state->units : elf_dwarf_info_get();
-
-retry:
-	for (i_cu = 0; i_cu < compilation_unit_set->current_array_size; i_cu++) {
-		cu = (ElfDwarfCompilationUnitHeaderType *)compilation_unit_set->data[i_cu];
-		//printf("cu->offset=0x%x\n", cu->offset);
-		if (cu->dies == NULL) {
-			continue;
+	/* follow DIEs that are no data type here (const, volatile, ...) to one that is */
+	for (;;) {
+		die = find_die_any_unit(state, offset);
+		if (die == NULL) {
+			ASSERT(0);
+			return STD_E_NOENT;
 		}
-		for (i_die = 0; i_die < cu->dies->current_array_size; i_die++) {
-			die = (ElfDwarfDieType *)cu->dies->data[i_die];
-			if (die->offset != offset) {
-				continue;
-			}
-			if (die->abbrev_info->tag == DW_TAG_subroutine_type) {
-				//printf("Not supported:dwarf_get_real_type_offset(0x%x) DW_TAG_subroutine_type\n", die->offset);
-				return STD_E_NOENT;
-			}
-			type = get_dataType(die->abbrev_info->tag);
-			if (type == DATA_TYPE_NUM) {
-				//printf("tag=0x%x\n", die->abbrev_info->tag);
-				err = get_DW_AT_type_value(state, die, &ret_offset);
-				if (err != STD_E_OK) {
-					//printf("err = %d\n", err);
-					return err;
-				}
-				offset = ret_offset;
-				goto retry;
-			}
+		if (die->abbrev_info->tag == DW_TAG_subroutine_type) {
+			//printf("Not supported:dwarf_get_real_type_offset(0x%x) DW_TAG_subroutine_type\n", die->offset);
+			return STD_E_NOENT;
+		}
+		type = get_dataType(die->abbrev_info->tag);
+		if (type != DATA_TYPE_NUM) {
 			*retp = die->offset;
 			return STD_E_OK;
 		}
+		//printf("tag=0x%x\n", die->abbrev_info->tag);
+		err = get_DW_AT_type_value(state, die, &ret_offset);
+		if (err != STD_E_OK) {
+			//printf("err = %d\n", err);
+			return err;
+		}
+		offset = ret_offset;
 	}
-	ASSERT(0);
-	return ret_offset;
 }
 
 Std_ReturnType dwarf_get_real_type_offset(uint32 offset, uint32 *retp)
@@ -276,6 +402,13 @@ DwarfDataType *elf_dwarf_get_data_type_from(DwarfDataTypeState *state, uint32 de
 {
 	int i;
 	int j;
+	DwarfDieIndexEntry *entry;
+
+	if ((state->die_index != NULL) && (state->die_index_ambiguous == FALSE)) {
+		/* each DIE has at most one type, so the order of kinds below does not matter */
+		entry = die_index_find(state, debug_info_offset);
+		return (entry != NULL) ? (DwarfDataType *)entry->dtype : NULL;
+	}
 	for (i = 0; i < DATA_TYPE_NUM; i++) {
 		if (state->dwarf_data_type_set[i] == NULL) {
 			continue;
@@ -315,6 +448,7 @@ static void resolve_reference(DwarfDataTypeState *state)
 static void dwarf_build_data_type_set_from(DwarfDataTypeState *state)
 {
 	state->units = elf_dwarf_info_get();
+	die_index_build(state);
 	build_types(state);
 	resolve_reference(state);
 	state->units = NULL;
@@ -455,11 +589,21 @@ void *dwarf_search_data_type_from_die(DwarfDataEnumType type, uint32 die_off)
 {
 	DwarfDataTypeState *state = athrill_current_program()->types;
 	int i;
+	DwarfDieIndexEntry *slot;
+	DwarfDataType *dtype;
 
 	if (type >= DATA_TYPE_NUM) {
 		return NULL;
 	}
 	if (state->dwarf_data_type_set[type] == NULL) {
+		return NULL;
+	}
+	if ((state->die_index != NULL) && (state->die_index_ambiguous == FALSE)) {
+		slot = die_index_find(state, die_off);
+		dtype = (slot != NULL) ? (DwarfDataType *)slot->dtype : NULL;
+		if ((dtype != NULL) && (dtype->type == type)) {
+			return dtype;
+		}
 		return NULL;
 	}
 
@@ -483,6 +627,17 @@ void dwarf_register_data_type_from(DwarfDataTypeState *state, DwarfDataType *ent
 	//printf("type=%u reg data=%s\n", entry->type, entry->typename);
 
 	elf_array_add_entry(state->dwarf_data_type_set[entry->type], entry);
+
+	if (state->die_index != NULL) {
+		DwarfDieIndexEntry *slot = die_index_find(state, entry->die->offset);
+		if ((slot != NULL) && (slot->dtype == NULL)) {
+			slot->dtype = entry;
+		}
+		else {
+			/* not expected: keep the scans' first-registered answer */
+			state->die_index_ambiguous = TRUE;
+		}
+	}
 	return;
 }
 
