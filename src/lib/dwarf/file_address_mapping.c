@@ -1,4 +1,6 @@
 #include "file_address_mapping.h"
+#include "file_address_mapping_state.h"
+#include "athrill_machine_program.h"
 #include "elf_dwarf_line.h"
 #include "assert.h"
 #include <string.h>
@@ -8,23 +10,23 @@ typedef struct {
 	ValueFileType	value;
 } KeyValueMappingType;
 
-static ElfPointerArrayType *key_value_mapping;
-static void file_address_mapping_add(KeyAddressType *key, ValueFileType *value);
-static void file_address_mapping_build(void);
+static void file_address_mapping_add(FileAddressMappingState *state, KeyAddressType *key, ValueFileType *value);
+static void file_address_mapping_build(FileAddressMappingState *state);
 
 void file_address_mapping_init(void)
 {
-	key_value_mapping = elf_array_alloc();
-	file_address_mapping_build();
+	FileAddressMappingState *state = athrill_current_program()->source;
+	state->mapping = elf_array_alloc();
+	file_address_mapping_build(state);
 
 	return;
 }
 static void do_ext_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine);
-static void do_std_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine);
-static void do_spc_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine);
-static void add_map(KeyValueMappingType *map, ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine);
+static void do_std_build(FileAddressMappingState *state, ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine);
+static void do_spc_build(FileAddressMappingState *state, ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine);
+static void add_map(FileAddressMappingState *state, KeyValueMappingType *map, ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine);
 
-static void file_address_mapping_build(void)
+static void file_address_mapping_build(FileAddressMappingState *state)
 {
 	uint32 entry_inx;
 	uint32 op_inx;
@@ -50,10 +52,10 @@ static void file_address_mapping_build(void)
 				do_ext_build(op, &machine);
 				break;
 			case OPTYPE_SPECIAL:
-				do_spc_build(op, &machine);
+				do_spc_build(state, op, &machine);
 				break;
 			case OPTYPE_STANDARD:
-				do_std_build(op, &machine);
+				do_std_build(state, op, &machine);
 				break;
 			default:
 				break;
@@ -64,46 +66,27 @@ static void file_address_mapping_build(void)
 	//printf("file_address_mapping_build:exit\n");
 	return;
 }
-#if 0
-#include "file.h"
-static bool is_first = FALSE;
-static FileType my_file;
-static char my_buffer[4096];
-#endif
 
-static void file_address_mapping_add(KeyAddressType *key, ValueFileType *value)
+static void file_address_mapping_add(FileAddressMappingState *state, KeyAddressType *key, ValueFileType *value)
 {
 	KeyValueMappingType *obj = elf_obj_alloc(sizeof(KeyValueMappingType));
 	obj->key = *key;
 	obj->value = *value;
-	elf_array_add_entry(key_value_mapping, obj);
+	elf_array_add_entry(state->mapping, obj);
 
-#if 0
-	if (is_first == FALSE) {
-		is_first = TRUE;
-		printf("0x%x - 0x%x : %s/%s %d\n",
-				key->address_start, key->address_end,
-				value->dir, value->file,
-				value->line);
-		file_ropen_filepath(value->dir, value->file, &my_file);
-		file_readline(&my_file, my_buffer, sizeof(my_buffer), value->line);
-		//printf("%3u : %s\n", value->line, my_buffer);
-		printf("[%u] %s\n", value->line, my_buffer);
-		file_close(&my_file);
-	}
-#endif
 	return;
 }
 
 Std_ReturnType file_address_mapping_get(AthrillAddrType addr, ValueFileType *value)
 {
+	FileAddressMappingState *state = athrill_current_program()->source;
 	uint32 i;
 	KeyValueMappingType *map;
 	KeyValueMappingType *last = NULL;
 	uint32 min = 0xFFFFFFFF;
 
-	for (i = 0; i < key_value_mapping->current_array_size; i++) {
-		map = (KeyValueMappingType *)key_value_mapping->data[i];
+	for (i = 0; i < state->mapping->current_array_size; i++) {
+		map = (KeyValueMappingType *)state->mapping->data[i];
 		if (addr > map->key.addr) {
 			if ((addr - map->key.addr) < min) {
 				last = map;
@@ -126,13 +109,14 @@ Std_ReturnType file_address_mapping_get(AthrillAddrType addr, ValueFileType *val
 
 Std_ReturnType file_address_mapping_get_addr(const char*file, uint32 line, KeyAddressType *value)
 {
+	FileAddressMappingState *state = athrill_current_program()->source;
 	uint32 i;
 	KeyValueMappingType *map;
 	int len = strlen(file);
 	int file_len;
 
-	for (i = 0; i < key_value_mapping->current_array_size; i++) {
-		map = (KeyValueMappingType *)key_value_mapping->data[i];
+	for (i = 0; i < state->mapping->current_array_size; i++) {
+		map = (KeyValueMappingType *)state->mapping->data[i];
 		file_len = strlen(map->value.file);
 		if (len != file_len) {
 			continue;
@@ -149,13 +133,14 @@ Std_ReturnType file_address_mapping_get_addr(const char*file, uint32 line, KeyAd
 }
 Std_ReturnType file_address_mapping_get_candidate(const char*file, uint32 line, ValueFileType *value)
 {
+	FileAddressMappingState *state = athrill_current_program()->source;
 	uint32 i;
 	KeyValueMappingType *map;
 	int len = strlen(file);
 	int file_len;
 
-	for (i = 0; i < key_value_mapping->current_array_size; i++) {
-		map = (KeyValueMappingType *)key_value_mapping->data[i];
+	for (i = 0; i < state->mapping->current_array_size; i++) {
+		map = (KeyValueMappingType *)state->mapping->data[i];
 		file_len = strlen(map->value.file);
 		if (len != file_len) {
 			continue;
@@ -173,11 +158,12 @@ Std_ReturnType file_address_mapping_get_candidate(const char*file, uint32 line, 
 
 Std_ReturnType file_address_mapping_get_last(KeyAddressType *key, ValueFileType *value)
 {
+	FileAddressMappingState *state = athrill_current_program()->source;
 	KeyValueMappingType *map;
-	if (key_value_mapping->current_array_size == 0) {
+	if (state->mapping->current_array_size == 0) {
 		return STD_E_NOENT;
 	}
-	map = (KeyValueMappingType *)key_value_mapping->data[key_value_mapping->current_array_size - 1];
+	map = (KeyValueMappingType *)state->mapping->data[state->mapping->current_array_size - 1];
 	*key = map->key;
 	*value = map->value;
 	return STD_E_OK;
@@ -204,7 +190,7 @@ static void do_ext_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMach
 	}
 	return;
 }
-static void do_std_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine)
+static void do_std_build(FileAddressMappingState *state, ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine)
 {
 
 	switch (op->subtype) {
@@ -215,7 +201,7 @@ static void do_std_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMach
 			map.value.line = machine->line;
 			//printf("std:%u	", map.value.line);
 			//printf("0x%x\n", map.key.addr);
-			add_map(&map, op, machine);
+			add_map(state, &map, op, machine);
 		}
 		break;
 	case DW_LNS_advance_pc:
@@ -245,7 +231,7 @@ static void do_std_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMach
 	return;
 }
 
-static void add_map(KeyValueMappingType *map, ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine)
+static void add_map(FileAddressMappingState *state, KeyValueMappingType *map, ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine)
 {
 	uint32 file_inx;
 	uint32 dir_inx;
@@ -274,11 +260,11 @@ static void add_map(KeyValueMappingType *map, ElfDwarfLineParsedOpCodeType *op, 
 	map->value.dir = dir;
 	//printf("file=%s		", file);
 
-	file_address_mapping_add(&map->key, &map->value);
+	file_address_mapping_add(state, &map->key, &map->value);
 
 	return;
 }
-static void do_spc_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine)
+static void do_spc_build(FileAddressMappingState *state, ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMachineRegisterType *machine)
 {
 	machine->address = machine->address + op->args.special.advance_addr;
 	machine->line = machine->line + op->args.special.advance_line;
@@ -290,7 +276,7 @@ static void do_spc_build(ElfDwarfLineParsedOpCodeType *op, ElfDwarfLineStateMach
 		map.value.line = machine->line;
 
 
-		add_map(&map, op, machine);
+		add_map(state, &map, op, machine);
 		//printf("%u	", map.value.line);
 		//printf("0x%x\n", map.key.addr);
 	//}

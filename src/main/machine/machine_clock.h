@@ -1,0 +1,48 @@
+#ifndef ATHRILL_MACHINE_CLOCK_H
+#define ATHRILL_MACHINE_CLOCK_H
+
+#include <chrono>
+#include <atomic>
+
+extern "C" {
+#include "cpu.h"
+#include "std_device_ops.h"
+#include "console_input_buffer.h"
+}
+
+class alignas(128) MachineClock final {
+public:
+	std_bool run_batch(CpuType &cpu);
+	void start_timing() { real_time_start = std::chrono::steady_clock::now(); }
+	void pace_real_time(uint64 clock, uint32 cpu_freq);
+	void report_progress(uint64 clock, uint32 cpu_freq);
+	uint64 get_end_clock() const { return end_clock; }
+	void set_end_clock(uint64 clock) { end_clock = clock; }
+
+	bool is_process() const {
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+		return process;
+#else
+		return true;
+#endif
+	}
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	bool process = true;
+	std::atomic<bool> stop_requested{false};
+	bool failed = false;
+#endif
+	DeviceClockType device_clock{};
+	ConsoleInputBuffer console_input{};
+	AthrillAddrType entry_addr = 0U;
+	uint32 max_batch_clocks = 0U;
+	uint32 real_time = 0U;
+	uint32 progress_msec = 0U;
+
+private:
+	uint64 end_clock = 0U;
+	std::chrono::steady_clock::time_point real_time_start{};
+	uint64 real_time_next_clock = 0U;
+	uint64 progress_next_clock = 0U;
+};
+
+#endif

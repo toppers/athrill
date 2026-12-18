@@ -1,4 +1,6 @@
 #include "elf_dwarf_line.h"
+#include "elf_dwarf_line_state.h"
+#include "athrill_machine_program.h"
 #include "elf_section.h"
 #include "elf_dwarf_util.h"
 #include <stdio.h>
@@ -12,11 +14,10 @@
 #endif
 
 static void parse_opcode(uint8 *opcode, ElfDwarfLineParsedOpCodeType *op);
-static ElfDwarfLineType *elf_dwarf_line = NULL;
 
 ElfDwarfLineType *elf_dwarf_line_get_ElfDwarfLine(void)
 {
-	return elf_dwarf_line;
+	return athrill_current_program()->line->table;
 }
 /*
  * 
@@ -138,6 +139,7 @@ static uint32 parse_entry_header(ElfDwarfLineEntryHeaderType *header, uint8 *sec
 
 Std_ReturnType elf_dwarf_line_load(uint8 *elf_data)
 {
+	ElfDwarfLineState *state = athrill_current_program()->line;
 	uint8 *section_data;
 	Std_ReturnType err;
 	uint32 section_size;
@@ -150,7 +152,7 @@ Std_ReturnType elf_dwarf_line_load(uint8 *elf_data)
 	}
 	DBG_PRINTF(("**section_size=%u\n", section_size));
 
-	elf_dwarf_line = elf_dwarf_line_alloc_empty_ElfDwarfLine();
+	state->table = elf_dwarf_line_alloc_empty_ElfDwarfLine();
 	while (current_size < section_size) {
 		DBG_PRINTF(("**current_size=0x%x******\n", current_size));
 		/*
@@ -173,7 +175,7 @@ Std_ReturnType elf_dwarf_line_load(uint8 *elf_data)
 			elf_array_add_entry(entry->ops, op);
 		}
 		current_size += off;
-		elf_array_add_entry(elf_dwarf_line->entries, entry);
+		elf_array_add_entry(state->table->entries, entry);
 	}
 	DBG_PRINTF(("END\n"));
 	return STD_E_OK;

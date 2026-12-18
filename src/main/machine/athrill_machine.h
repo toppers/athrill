@@ -1,0 +1,144 @@
+#ifndef ATHRILL_MACHINE_H
+#define ATHRILL_MACHINE_H
+
+#include <memory>
+#include <cstdio>
+#include <vector>
+
+#include "machine_clock.h"
+#include "machine_config.h"
+
+#include "athrill_machine_program.h"
+#include "athrill_memory.h"
+
+extern "C" {
+#include "symbol_ops_state.h"
+#include "data_type/elf_dwarf_data_type_state.h"
+#include "file_address_mapping_state.h"
+#include "hash_state.h"
+#include "athrill_host_function_state.h"
+#include "elf_section_state.h"
+#include "elf_dwarf_abbrev_state.h"
+#include "elf_dwarf_info_state.h"
+#include "elf_dwarf_line_state.h"
+#include "elf_dwarf_loc_state.h"
+#include "elf_dwarf_info_ops_state.h"
+#include "cpuemu_ops.h"
+#include "mpu.h"
+#include "option/option.h"
+}
+
+struct MachineError {
+	enum class Code {
+		none,
+		not_supported,
+		configuration,
+		load,
+		hakoniwa,
+	};
+
+	Code code;
+	int exit_status;
+};
+
+class AthrillMachine final {
+public:
+	struct Release {
+		void operator()(AthrillMachine *machine) const;
+	};
+	using Handle = std::unique_ptr<AthrillMachine, Release>;
+
+	// The caller owns the options and their data, which must outlive the machine.
+	// Section and DWARF tables borrow the ELF buffer in options.load_file,
+	// including across a Hakoniwa reload, which restores guest bytes.
+	static Handle create(const CmdOptionType &options, MachineError &error);
+	// The CLI owns the process and its exit handlers, even in a multi-instance build.
+	static Handle create_process(const CmdOptionType &options, MachineError &error);
+	bool is_process() const { return clock.is_process(); }
+	// For independently run machines, set before starting.
+	// Streams remain owned by the caller.
+	void set_output(FILE *console, FILE *diagnostics);
+	FILE *console_stream(uint32 channel) const;
+	FILE *diagnostic_stream() const { return diagnostics != nullptr ? diagnostics : stderr; }
+	// May be called from another thread. The caller then joins the run thread.
+	void request_stop();
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	bool stop_requested() const { return clock.stop_requested.load(std::memory_order_relaxed); }
+#endif
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	friend void *athrill_debug_array_realloc(void *pointer, size_t size);
+#endif
+	uint32 index() const { return machine_index; }
+	static void set_terminate_machine(AthrillMachine *machine);
+	int register_device_cleanup(void (*cleanup)(void *), void *context);
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	static AthrillMachine &current();
+	CpuType &cpu() { return cpu_storage; }
+	MpuAddressMapType &mpu() { return mpu_storage; }
+#else
+	static AthrillMachine &current() { return process_machine; }
+	CpuType &cpu() { return virtual_cpu; }
+	MpuAddressMapType &mpu() { return mpu_address_map; }
+#endif
+
+	AthrillMachine(const AthrillMachine &) = delete;
+	AthrillMachine &operator=(const AthrillMachine &) = delete;
+	AthrillMachine(AthrillMachine &&) = delete;
+	AthrillMachine &operator=(AthrillMachine &&) = delete;
+
+	MachineError start_debugger();
+	MachineError start_background();
+	// Call start_background first. Runs synchronously.
+	// Join the executing thread before releasing the handle.
+	// The process machine exits at the end clock.
+	int run();
+	// Reload the image and reset the CPU, with execution stopped.
+	int reset();
+	MachineClock clock;
+	MachineConfig config;
+	const MachineProgram *program() { return &loaded_program.table; }
+
+private:
+	AthrillMachine() = default;
+	~AthrillMachine() = default;
+	static AthrillMachine process_machine;
+	static Handle create_impl(const CmdOptionType &, MachineError &, bool process);
+	FILE *console = nullptr;
+	FILE *diagnostics = nullptr;
+	uint32 machine_index = 0U;
+	bool initialized = false;
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	std::vector<void *> debug_arrays;
+	void *process_state_plugin = nullptr;
+#endif
+	static void cleanup_device_at_exit();
+	void (*device_cleanup)(void *) = nullptr;
+	void *device_cleanup_context = nullptr;
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	alignas(128) CpuType cpu_storage{};
+	alignas(128) MpuAddressMapType mpu_storage{};
+#endif
+
+	struct alignas(128) ProgramStorage {
+		ElfSectionState sections{};
+		ElfDwarfAbbrevState abbrev{};
+		ElfDwarfInfoState info{};
+		ElfDwarfLineState line{};
+		ElfDwarfLocState locations{};
+		ElfDwarfOpsState ops{};
+		SymbolState symbols{};
+		DwarfDataTypeState types{};
+		FileAddressMappingState source{};
+		HashState hash{};
+		HostFunctionState host_functions{};
+		MachineProgram table{};
+	};
+	ProgramStorage loaded_program;
+
+	const CmdOptionType *options = nullptr;
+	uint8 *hakoniwa_elf_data = nullptr;
+	uint64 hakoniwa_elf_size = 0;
+	MemoryAddressMapType *hakoniwa_memmap = nullptr;
+};
+
+#endif

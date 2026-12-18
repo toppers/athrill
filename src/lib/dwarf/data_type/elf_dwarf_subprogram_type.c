@@ -1,10 +1,11 @@
+#include "athrill_machine_program.h"
 #include "elf_dwarf_subprogram_type.h"
 #include "elf_dwarf_info_ops.h"
 #include "elf_dwarf_data_type.h"
 #include "assert.h"
 #include <string.h>
 
-static void elf_dwarf_build_subprogram_variable(DwarfDataSubprogramType *obj, ElfDwarfDieType *variable)
+static void elf_dwarf_build_subprogram_variable(DwarfDataTypeState *state, DwarfDataSubprogramType *obj, ElfDwarfDieType *variable)
 {
 	uint32 size;
 	int j;
@@ -34,7 +35,7 @@ static void elf_dwarf_build_subprogram_variable(DwarfDataSubprogramType *obj, El
 			break;
 		case DW_AT_type:
 			offset = elf_dwarf_info_get_value(abbrev->attribute_form->data[j], attr, &size);
-			err = dwarf_get_real_type_offset(offset, &localVariable.ref_debug_info_offset);
+			err = dwarf_get_real_type_offset_from(state, offset, &localVariable.ref_debug_info_offset);
 			if (err == STD_E_OK) {
 				localVariable.is_valid_ref_debug_info_offset = TRUE;
 			}
@@ -53,14 +54,14 @@ static void elf_dwarf_build_subprogram_variable(DwarfDataSubprogramType *obj, El
 		case DW_AT_unknown_0x2137:
 			break;
 		default:
-			dwarf_skip_unknown_attribute("subprogram", variable->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "subprogram", variable->offset, attr_type);
 			break;
 		}
 	}
 	dwarf_add_subprogram_variable(obj, &localVariable);
 	return;
 }
-void elf_dwarf_build_subprogram_type(ElfDwarfDieType *die)
+void elf_dwarf_build_subprogram_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	int i;
 	DwarfDataSubprogramType *obj = dwarf_alloc_data_type(DATA_TYPE_SUBPROGRAM);
@@ -144,7 +145,7 @@ void elf_dwarf_build_subprogram_type(ElfDwarfDieType *die)
 #endif
 			break;
 		default:
-			dwarf_skip_unknown_attribute("subprogram", die->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "subprogram", die->offset, attr_type);
 			break;
 		}
 	}
@@ -156,10 +157,10 @@ void elf_dwarf_build_subprogram_type(ElfDwarfDieType *die)
 		for (i = 0; i < die->children->current_array_size; i++) {
 			entry = (ElfDwarfDieType*)die->children->data[i];
 			if (entry->abbrev_info->tag == DW_TAG_variable) {
-				elf_dwarf_build_subprogram_variable(obj, entry);
+				elf_dwarf_build_subprogram_variable(state, obj, entry);
 			}
 			else if (entry->abbrev_info->tag == DW_TAG_formal_parameter) {
-				elf_dwarf_build_subprogram_variable(obj, entry);
+				elf_dwarf_build_subprogram_variable(state, obj, entry);
 			}
 
 		}
@@ -169,13 +170,18 @@ void elf_dwarf_build_subprogram_type(ElfDwarfDieType *die)
 	obj->info.die = die;
 	//printf("variable=%s ref_offset=0x%x\n", obj->info.typename, obj->ref_debug_info_offset);
 
-	dwarf_register_data_type(&obj->info);
+	dwarf_register_data_type_from(state, &obj->info);
 
 	return;
 }
 
+void elf_dwarf_build_subprogram_type(ElfDwarfDieType *die)
+{
+	elf_dwarf_build_subprogram_type_from(athrill_current_program()->types, die);
+}
 
-static void elf_dwarf_resolve_local_variable(DwarfDataSubprogramType *obj)
+
+static void elf_dwarf_resolve_local_variable(DwarfDataTypeState *state, DwarfDataSubprogramType *obj)
 {
 	int i;
 	DwarfLocalVariableType *localVariable;
@@ -191,7 +197,7 @@ static void elf_dwarf_resolve_local_variable(DwarfDataSubprogramType *obj)
 		if (localVariable->is_valid_ref_debug_info_offset == FALSE) {
 			continue;
 		}
-		localVariable->ref = elf_dwarf_get_data_type(localVariable->ref_debug_info_offset);
+		localVariable->ref = elf_dwarf_get_data_type_from(state, localVariable->ref_debug_info_offset);
 		if (localVariable->ref == NULL) {
 			//printf("Not supported:unknown typeref(%s) debug_offset=0x%x\n", localVariable->ref->typename, localVariable->ref_debug_info_offset);
 		}
@@ -202,10 +208,10 @@ static void elf_dwarf_resolve_local_variable(DwarfDataSubprogramType *obj)
 	}
 }
 
-void elf_dwarf_resolve_subprogram_type(void)
+void elf_dwarf_resolve_subprogram_type_from(DwarfDataTypeState *state)
 {
 	int i;
-	ElfPointerArrayType	*my_types = dwarf_get_data_types(DATA_TYPE_SUBPROGRAM);
+	ElfPointerArrayType	*my_types = dwarf_get_data_types_from(state, DATA_TYPE_SUBPROGRAM);
 	DwarfDataSubprogramType *obj;
 
 	if (my_types == NULL) {
@@ -214,9 +220,14 @@ void elf_dwarf_resolve_subprogram_type(void)
 
 	for (i = 0; i < my_types->current_array_size; i++) {
 		obj = (DwarfDataSubprogramType *)my_types->data[i];
-		elf_dwarf_resolve_local_variable(obj);
+		elf_dwarf_resolve_local_variable(state, obj);
 	}
 	return;
+}
+
+void elf_dwarf_resolve_subprogram_type(void)
+{
+	elf_dwarf_resolve_subprogram_type_from(athrill_current_program()->types);
 }
 
 DwarfDataSubprogramType *elf_dwarf_search_subprogram(char *funcname)

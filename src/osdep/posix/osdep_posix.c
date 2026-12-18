@@ -1,4 +1,5 @@
 #include "osdep.h"
+#include "athrill_machine_thread.h"
 #include "cpu.h"
 #include "std_device_ops.h"
 #include "cpuemu_ops.h"
@@ -70,6 +71,7 @@ static void *osdep_terminate_thread(void *arg)
 	pthread_mutex_unlock(&osdep_terminate_mutex);
 	atomic_store_explicit(&osdep_terminate_requested, 1, memory_order_release);
 	if (!polled) {
+		athrill_bind_terminate_thread();
 		osdep_run_cleanup_and_exit();
 	}
 	/*

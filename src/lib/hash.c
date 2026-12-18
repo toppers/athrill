@@ -1,26 +1,7 @@
-#include "hash.h"
+#include "hash_state.h"
+#include "athrill_machine_program.h"
 #include <stdlib.h>
 #include <stdio.h>
-
-struct HashEntry;
-typedef struct HashEntry {
-	struct HashEntry 	*list;
-	struct HashEntry 	*next;
-	HashValueType		value;
-} HashEntryType;
-
-typedef struct  {
-	struct HashEntry 	*next;
-	struct HashEntry 	*last;
-} HashHeadType;
-
-typedef struct {
-	struct HashEntry 	*ref;
-	struct HashEntry 	*next;
-	struct HashEntry 	*last;
-} HashListCtrlType;
-static HashListCtrlType HashListCtrl[HASHID_NUM];
-static HashHeadType HashTable[HASHID_NUM][HASHSIZE];
 
 static uint32 hashValue(uint32 rawdata)
 {
@@ -33,29 +14,30 @@ static HashEntryType *getEntry(void)
 
 void hash_init(void)
 {
+	HashState *state = athrill_current_program()->hash;
 	int i;
 	int k;
 
 	for (k = 0; k < HASHID_NUM; k++) {
-		HashListCtrl[k].ref = NULL;
-		HashListCtrl[k].next = NULL;
-		HashListCtrl[k].last = NULL;
+		state->lists[k].ref = NULL;
+		state->lists[k].next = NULL;
+		state->lists[k].last = NULL;
 		for (i = 0; i < HASHSIZE; i++) {
-			HashTable[k][i].next = NULL;
-			HashTable[k][i].last = NULL;
+			state->buckets[k][i].next = NULL;
+			state->buckets[k][i].last = NULL;
 		}
 	}
 	return;
 }
 
-HashValueType* hash_search(HashIdType id, HashValueType *value)
+static HashValueType* hash_search_from(HashState *state, HashIdType id, HashValueType *value)
 {
 	HashEntryType *entry;
 	HashHeadType *head;
 	uint32 hvalue;
 
 	hvalue = hashValue(value->rawdata);
-	head = &HashTable[id][hvalue];
+	head = &state->buckets[id][hvalue];
 
 	entry = head->next;
 	while (entry != NULL) {
@@ -67,14 +49,20 @@ HashValueType* hash_search(HashIdType id, HashValueType *value)
 	return NULL;
 }
 
+HashValueType* hash_search(HashIdType id, HashValueType *value)
+{
+	return hash_search_from(athrill_current_program()->hash, id, value);
+}
+
 void hash_add(HashIdType id, HashValueType *value)
 {
+	HashState *state = athrill_current_program()->hash;
 	HashValueType *tmp;
 	HashEntryType *entry;
 	HashHeadType *head;
 	uint32 hvalue;
 
-	tmp = hash_search(id, value);
+	tmp = hash_search_from(state, id, value);
 	if (tmp != NULL) {
 		return;
 	}
@@ -82,7 +70,7 @@ void hash_add(HashIdType id, HashValueType *value)
 	//fflush(stdout);
 
 	hvalue = hashValue(value->rawdata);
-	head = &HashTable[id][hvalue];
+	head = &state->buckets[id][hvalue];
 	entry = getEntry();
 	entry->value = *value;
 	entry->next = NULL;
@@ -102,12 +90,12 @@ void hash_add(HashIdType id, HashValueType *value)
 	/*
 	 * 全エントリ管理用リスト登録
 	 */
-	if (HashListCtrl[id].last == NULL) {
-		HashListCtrl[id].next = HashListCtrl[id].last = entry;
+	if (state->lists[id].last == NULL) {
+		state->lists[id].next = state->lists[id].last = entry;
 	}
 	else {
-		HashListCtrl[id].last->list = entry;
-		HashListCtrl[id].last = entry;
+		state->lists[id].last->list = entry;
+		state->lists[id].last = entry;
 	}
 
 	return;
@@ -115,21 +103,23 @@ void hash_add(HashIdType id, HashValueType *value)
 
 HashValueType* hash_first(HashIdType id)
 {
-	HashListCtrl[id].ref = HashListCtrl[id].next;
-	if (HashListCtrl[id].ref == NULL) {
+	HashState *state = athrill_current_program()->hash;
+	state->lists[id].ref = state->lists[id].next;
+	if (state->lists[id].ref == NULL) {
 		return NULL;
 	}
-	return &HashListCtrl[id].ref->value;
+	return &state->lists[id].ref->value;
 }
 
 HashValueType* hash_next(HashIdType id)
 {
-	if (HashListCtrl[id].ref == NULL) {
+	HashState *state = athrill_current_program()->hash;
+	if (state->lists[id].ref == NULL) {
 		return NULL;
 	}
-	if (HashListCtrl[id].ref->list == NULL) {
+	if (state->lists[id].ref->list == NULL) {
 		return NULL;
 	}
-	HashListCtrl[id].ref = HashListCtrl[id].ref->list;
-	return &HashListCtrl[id].ref->value;
+	state->lists[id].ref = state->lists[id].ref->list;
+	return &state->lists[id].ref->value;
 }

@@ -1,41 +1,12 @@
 #include "elf_section.h"
+#include "elf_section_state.h"
+#include "athrill_machine_program.h"
 #include <stdio.h>
 #include <string.h>
 
-/*
- * セクション情報(内部向け)
- */
-typedef struct {
-	Elf32_Shdr *shdr;
-	uint8		*shdata;
-} ElfSectionHeaderType;
-
-/*
- * ストリングテーブルのセクション情報(内部向け)
- */
-typedef ElfSectionHeaderType ElfStringTableSectionType;
-
-/*
- * シンボルのセクション情報(内部向け)
- */
-typedef struct {
-	Elf32_Shdr 					*shdr;
-	Elf32_Sym					*sym;
-	uint32						symbol_num;
-	ElfStringTableSectionType	*string_table;
-} ElfSymbolSectionType;
-
-static ElfSymbolSectionType 		elf_symbol_section;
-static ElfStringTableSectionType	elf_string_table_section;
-static char *section_name = NULL;
-static uint8 *elf_binary_data = NULL;
-static std_bool elf_is_64 = FALSE;
-static Elf64_Sym *elf64_symbols = NULL;
-static uint32 elf64_symbol_num = 0;
-static uint8 *elf64_string_data = NULL;
-
 Std_ReturnType elf_symbol_load(uint8 *elf_data)
 {
+	ElfSectionState *state = athrill_current_program()->sections;
 	uint32 i;
 	uint32 shdr_num;
 	uint32 shdr_off;
@@ -44,14 +15,13 @@ Std_ReturnType elf_symbol_load(uint8 *elf_data)
 	Elf32_Ehdr *hdr = (Elf32_Ehdr*)elf_data;
 	Elf32_Shdr *shdr;
 
-	elf_binary_data = elf_data;
-	elf_is_64 = (hdr->e_ident[EI_CLASS] == ELFCLASS64);
-	if (elf_is_64) {
+	state->is_64 = (hdr->e_ident[EI_CLASS] == ELFCLASS64);
+	if (state->is_64) {
 		Elf64_Ehdr *h64 = (Elf64_Ehdr *)elf_data;
 		Elf64_Shdr *symhdr = NULL;
-		elf64_symbols = NULL;
-		elf64_string_data = NULL;
-		elf64_symbol_num = 0;
+		state->symbols64 = NULL;
+		state->strings64 = NULL;
+		state->symbol_count64 = 0;
 		if (h64->e_shnum == 0 || h64->e_shentsize < sizeof(Elf64_Shdr)) return STD_E_INVALID;
 		for (i = 0; i < h64->e_shnum; i++) {
 			Elf64_Shdr *s = (Elf64_Shdr *)(elf_data + h64->e_shoff + (uint64)i * h64->e_shentsize);
@@ -60,9 +30,9 @@ Std_ReturnType elf_symbol_load(uint8 *elf_data)
 		if (symhdr == NULL || symhdr->sh_link >= h64->e_shnum || symhdr->sh_size > 0xffffffffULL) return STD_E_INVALID;
 		Elf64_Shdr *strhdr = (Elf64_Shdr *)(elf_data + h64->e_shoff + (uint64)symhdr->sh_link * h64->e_shentsize);
 		if (strhdr->sh_type != SHT_STRTAB) return STD_E_INVALID;
-		elf64_symbols = (Elf64_Sym *)(elf_data + symhdr->sh_offset);
-		elf64_symbol_num = (uint32)(symhdr->sh_size / (symhdr->sh_entsize ? symhdr->sh_entsize : sizeof(Elf64_Sym)));
-		elf64_string_data = elf_data + strhdr->sh_offset;
+		state->symbols64 = (Elf64_Sym *)(elf_data + symhdr->sh_offset);
+		state->symbol_count64 = (uint32)(symhdr->sh_size / (symhdr->sh_entsize ? symhdr->sh_entsize : sizeof(Elf64_Sym)));
+		state->strings64 = elf_data + strhdr->sh_offset;
 		return STD_E_OK;
 	}
 
@@ -79,7 +49,7 @@ Std_ReturnType elf_symbol_load(uint8 *elf_data)
 			continue;
 		}
 		shdr = (Elf32_Shdr *)&elf_data[(shdr_off + (i * shdr_size))];
-		section_name = (char*)&elf_data[shdr->sh_offset];
+		state->section_names = (char*)&elf_data[shdr->sh_offset];
 		break;
 	}
 
@@ -93,20 +63,20 @@ Std_ReturnType elf_symbol_load(uint8 *elf_data)
 		}
 
 		if (shdr->sh_type == SHT_SYMTAB) {
-			elf_symbol_section.shdr = shdr;
-			elf_symbol_section.sym = (Elf32_Sym*)&elf_data[shdr->sh_offset];
-			elf_symbol_section.symbol_num = shdr->sh_size / sizeof(Elf32_Sym);
+			state->symbol_header = shdr;
+			state->symbols32 = (Elf32_Sym*)&elf_data[shdr->sh_offset];
+			state->symbol_count32 = shdr->sh_size / sizeof(Elf32_Sym);
 			printf("ELF SYMBOL SECTION LOADED:index=%u\n", i);
-			printf("ELF SYMBOL SECTION LOADED:sym_num=%u\n", elf_symbol_section.symbol_num);
+			printf("ELF SYMBOL SECTION LOADED:sym_num=%u\n", state->symbol_count32);
 		}
 		else if (shdr->sh_type == SHT_STRTAB) {
 			printf("ELF STRING TABLE SECTION LOADED:index=%u\n", i);
-			elf_string_table_section.shdata = &elf_data[shdr->sh_offset];
-			elf_string_table_section.shdr = shdr;
+			state->strings32 = &elf_data[shdr->sh_offset];
+			state->string_header = shdr;
 		}
 	}
 
-	if ((elf_symbol_section.shdr == NULL) || (elf_string_table_section.shdr == NULL)) {
+	if ((state->symbol_header == NULL) || (state->string_header == NULL)) {
 		printf("ERROR: can not found symbol section...\n");
 		return STD_E_INVALID;
 	}
@@ -114,43 +84,58 @@ Std_ReturnType elf_symbol_load(uint8 *elf_data)
 	 * Symbol names are in the string table the symbol table links to
 	 * (checked by elf_image_check()), not necessarily the last one listed.
 	 */
-	shdr = (Elf32_Shdr *)&elf_data[(shdr_off + (elf_symbol_section.shdr->sh_link * shdr_size))];
-	elf_string_table_section.shdata = &elf_data[shdr->sh_offset];
-	elf_string_table_section.shdr = shdr;
-	elf_symbol_section.string_table = &elf_string_table_section;
+	shdr = (Elf32_Shdr *)&elf_data[(shdr_off + (state->symbol_header->sh_link * shdr_size))];
+	state->strings32 = &elf_data[shdr->sh_offset];
+	state->string_header = shdr;
 	return STD_E_OK;
 }
 
 Std_ReturnType elfsym_get_symbol_num(uint32 *sym_num)
 {
-	if (elf_is_64) { if (elf64_symbols == NULL) return STD_E_INVALID; *sym_num = elf64_symbol_num; return STD_E_OK; }
-	if ((elf_symbol_section.shdr == NULL) || (elf_string_table_section.shdr == NULL)) {
+	return elfsym_get_symbol_num_from(athrill_current_program()->sections, sym_num);
+}
+
+Std_ReturnType elfsym_get_symbol_num_from(const ElfSectionState *state, uint32 *sym_num)
+{
+	if (state->is_64) {
+		if (state->symbols64 == NULL) {
+			return STD_E_INVALID;
+		}
+		*sym_num = state->symbol_count64;
+		return STD_E_OK;
+	}
+	if ((state->symbol_header == NULL) || (state->string_header == NULL)) {
 		return STD_E_INVALID;
 	}
-	*sym_num = elf_symbol_section.symbol_num;
+	*sym_num = state->symbol_count32;
 	return STD_E_OK;
 }
 
 Std_ReturnType elfsym_get_symbol(uint32 index, ElfSymbolType *elfsym)
 {
+	return elfsym_get_symbol_from(athrill_current_program()->sections, index, elfsym);
+}
+
+Std_ReturnType elfsym_get_symbol_from(const ElfSectionState *state, uint32 index, ElfSymbolType *elfsym)
+{
 	Elf32_Sym *sym;
-	if (elf_is_64) {
+	if (state->is_64) {
 		Elf64_Sym *s;
-		if (elf64_symbols == NULL || index >= elf64_symbol_num) return STD_E_INVALID;
-		s = &elf64_symbols[index];
+		if (state->symbols64 == NULL || index >= state->symbol_count64) return STD_E_INVALID;
+		s = &state->symbols64[index];
 		if (s->st_size > 0xffffffffULL) return STD_E_INVALID;
 		elfsym->addr = s->st_value; elfsym->size = (uint32)s->st_size;
 		switch (s->st_info & 0x0f) { case STT_OBJECT: elfsym->type=SYMBOL_TYPE_OBJECT; break; case STT_FUNC: elfsym->type=SYMBOL_TYPE_FUNC; break; case STT_NOTYPE: elfsym->type=SYMBOL_TYPE_NOTYPE; break; default: elfsym->type=SYMBOL_TYPE_NOSUP; }
-		elfsym->name = (char *)(elf64_string_data + s->st_name);
+		elfsym->name = (char *)(state->strings64 + s->st_name);
 		return STD_E_OK;
 	}
-	if ((elf_symbol_section.shdr == NULL) || (elf_string_table_section.shdr == NULL)) {
+	if ((state->symbol_header == NULL) || (state->string_header == NULL)) {
 		return STD_E_INVALID;
 	}
-	sym = &elf_symbol_section.sym[index];
+	sym = &state->symbols32[index];
 	elfsym->addr = sym->st_value;
 	elfsym->size = sym->st_size;
-	//printf("type=0x%x name=%s\n", sym->st_info, (char*)&(elf_symbol_section.string_table->shdata[sym->st_name]));
+	//printf("type=0x%x name=%s\n", sym->st_info, (char*)&(state->strings32[sym->st_name]));
 	switch ((sym->st_info & 0x0F)) {
 	case STT_OBJECT:
 		elfsym->type = SYMBOL_TYPE_OBJECT;
@@ -165,13 +150,14 @@ Std_ReturnType elfsym_get_symbol(uint32 index, ElfSymbolType *elfsym)
 		elfsym->type = SYMBOL_TYPE_NOSUP;
 		break;
 	}
-	elfsym->name = (char*)&(elf_symbol_section.string_table->shdata[sym->st_name]);
+	elfsym->name = (char*)&(state->strings32[sym->st_name]);
 
 	return STD_E_OK;
 }
 
 Std_ReturnType elf_section_get(uint8 *elf_data, char *key, uint8 **section_data, uint32 *section_size)
 {
+	ElfSectionState *state = athrill_current_program()->sections;
 	uint32 i;
 	uint32 shdr_num;
 	uint32 shdr_off;
@@ -211,16 +197,15 @@ Std_ReturnType elf_section_get(uint8 *elf_data, char *key, uint8 **section_data,
 		if (i == sec_shr_index) {
 			continue;
 		}
-		uint32 len = strlen(&section_name[shdr->sh_name]);
+		uint32 len = strlen(&state->section_names[shdr->sh_name]);
 		if (key_len != len) {
 			continue;
 		}
-		if (strncmp(key, &section_name[shdr->sh_name], key_len) != 0) {
+		if (strncmp(key, &state->section_names[shdr->sh_name], key_len) != 0) {
 			continue;
 		}
 		*section_data = &elf_data[shdr->sh_offset];
 		*section_size = shdr->sh_size;
-		//printf("inx=%u sh_name=%s\n", i, &section_name[shdr->sh_name]);
 
 		return STD_E_OK;
 	}

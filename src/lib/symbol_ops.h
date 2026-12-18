@@ -11,6 +11,20 @@ typedef struct {
 	uint32 enter_sp[CPU_CONFIG_CORE_NUM];
 } DbgSymbolType;
 
+typedef struct SymbolState SymbolState;
+
+uint32 symbol_get_func_num_from(SymbolState *state);
+uint32 symbol_get_gl_num_from(SymbolState *state);
+int symbol_get_func_from(SymbolState *state, char *funcname, uint32 func_len, AthrillAddrType *addrp, uint32 *size);
+AthrillAddrType symbol_glid2gladdr_from(SymbolState *state, int id);
+int symbol_gl_add_from(SymbolState *state, DbgSymbolType *sym);
+int symbol_func_add_from(SymbolState *state, DbgSymbolType *sym);
+int symbol_pc2funcid_from(SymbolState *state, AthrillAddrType pc, AthrillAddrType *funcaddr);
+char * symbol_funcid2funcname_from(SymbolState *state, int id);
+AthrillAddrType symbol_funcid2funcaddr_from(SymbolState *state, int id);
+int symbol_addr2glid_from(SymbolState *state, AthrillAddrType addr, AthrillAddrType *gladdr);
+char * symbol_glid2glname_from(SymbolState *state, int id);
+
 extern uint32 symbol_get_func_num(void);
 extern uint32 symbol_get_gl_num(void);
 

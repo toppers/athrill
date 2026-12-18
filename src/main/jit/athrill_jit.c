@@ -14,6 +14,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <malloc.h>
+#else
+#include <pthread.h>
+#endif
 
 #define JIT_REG_CORE	SLJIT_S0
 #define JIT_REG_CTX	SLJIT_S1
@@ -22,8 +28,6 @@
 #define JIT_SAVEDS	(4 + (sljit_s32)ATHRILL_JIT_TEMPS)
 
 static const sljit_s32 jit_temp_reg[ATHRILL_JIT_TEMPS] = { SLJIT_S4, SLJIT_S5 };
-
-static char jit_error[160];
 
 struct AthrillJitLabel {
 	struct sljit_label *placed;
@@ -39,12 +43,14 @@ struct AthrillJitChainSlot {
 	uint64 tag;
 	AthrillJitChainSlot *next_linked;
 	std_bool linked;
+	AthrillJitState *state;
 };
 
 /* A block's chain slots, allocated with the builder (their addresses are emitted). */
 #define JIT_CHAIN_SLOTS_MAX 72U
 
 struct AthrillJitBuilder {
+	AthrillJitState *state;
 	struct sljit_compiler *c;
 	std_bool failed;
 	AthrillJitLabel *labels;
@@ -58,16 +64,13 @@ struct AthrillJitBuilder {
 };
 
 struct AthrillJitCode {
+	AthrillJitState *state;
 	void *entry;
 	void *chain_entry;
 	uint32 size;
 	AthrillJitChainSlot *slots;
 	uint32 slot_num;
 };
-
-/* All slots linked now (the list unlink_all() walks). */
-static AthrillJitChainSlot *jit_linked_slots;
-static uint32 jit_linked_num;
 
 /* The indirect table: pc 1 (odd, never looked up) marks an empty pair. */
 typedef struct {
@@ -78,44 +81,88 @@ typedef struct {
 /* the emitted lookup scales the index by 16 */
 typedef char jit_indirect_entry_is_16_bytes[(sizeof(JitIndirectEntry) == 16U) ? 1 : -1];
 
-static JitIndirectEntry jit_indirect[ATHRILL_JIT_INDIRECT_ENTRIES];
-static std_bool jit_indirect_ready;
-static uint32 jit_indirect_used;
+struct AthrillJitState {
+	char error[160];
+	AthrillJitChainSlot *linked_slots;	/* all slots linked now */
+	uint32 linked_num;
+	JitIndirectEntry indirect[ATHRILL_JIT_INDIRECT_ENTRIES];
+	std_bool indirect_ready;
+	uint32 indirect_used;
+};
 
-static void indirect_clear(void)
+static AthrillJitState process_state;
+
+AthrillJitState *athrill_jit_process_state(void)
+{
+	return &process_state;
+}
+
+AthrillJitState *athrill_jit_state_create(void)
+{
+	AthrillJitState *state;
+#ifdef _WIN32
+	state = (AthrillJitState *)_aligned_malloc((sizeof(*state) + 127U) & ~(size_t)127U, 128U);
+#else
+	void *storage = NULL;
+	if (posix_memalign(&storage, 128U, (sizeof(*state) + 127U) & ~(size_t)127U) != 0) {
+		return NULL;
+	}
+	state = (AthrillJitState *)storage;
+#endif
+	if (state != NULL) {
+		memset(state, 0, sizeof(*state));
+	}
+	return state;
+}
+
+void athrill_jit_state_destroy(AthrillJitState *state)
+{
+#ifdef _WIN32
+	_aligned_free(state);
+#else
+	free(state);
+#endif
+}
+
+static void indirect_clear(AthrillJitState *state)
 {
 	uint32 i;
 
 	for (i = 0U; i < ATHRILL_JIT_INDIRECT_ENTRIES; i++) {
-		jit_indirect[i].pc = 1U;
-		jit_indirect[i].chain_entry = NULL;
+		state->indirect[i].pc = 1U;
+		state->indirect[i].chain_entry = NULL;
 	}
-	jit_indirect_used = 0U;
-	jit_indirect_ready = TRUE;
+	state->indirect_used = 0U;
+	state->indirect_ready = TRUE;
 }
 
 typedef sljit_sw (*JitEntryFunc)(void *core, void *ctx);
 
-static void set_error(const char *fmt, ...)
+static void set_error(AthrillJitState *state, const char *fmt, ...)
 {
 	va_list ap;
 
 	va_start(ap, fmt);
-	(void)vsnprintf(jit_error, sizeof(jit_error), fmt, ap);
+	(void)vsnprintf(state->error, sizeof(state->error), fmt, ap);
 	va_end(ap);
 }
 
 static void fail(AthrillJitBuilder *b, const char *what)
 {
 	if (!b->failed) {
-		set_error("%s", what);
+		set_error(b->state, "%s", what);
 	}
 	b->failed = TRUE;
 }
 
+const char *athrill_jit_state_error(const AthrillJitState *state)
+{
+	return state->error;
+}
+
 const char *athrill_jit_last_error(void)
 {
-	return jit_error;
+	return athrill_jit_state_error(&process_state);
 }
 
 /* ---- operands ---- */
@@ -268,19 +315,49 @@ static std_bool load_widened(AthrillJitBuilder *b, AthrillJitOperand op, uint8 w
 	return TRUE;
 }
 
+/* sljit initializes host compiler tables on its first compiler creation. */
+#ifdef _WIN32
+static SRWLOCK compiler_lock = SRWLOCK_INIT;
+#else
+static pthread_mutex_t compiler_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+static struct sljit_compiler *create_compiler(void)
+{
+	struct sljit_compiler *compiler;
+#ifdef _WIN32
+	AcquireSRWLockExclusive(&compiler_lock);
+#else
+	pthread_mutex_lock(&compiler_lock);
+#endif
+	compiler = sljit_create_compiler(NULL);
+#ifdef _WIN32
+	ReleaseSRWLockExclusive(&compiler_lock);
+#else
+	pthread_mutex_unlock(&compiler_lock);
+#endif
+	return compiler;
+}
+
 /* ---- builder ---- */
 
 AthrillJitBuilder *athrill_jit_builder_create(void)
 {
+	return athrill_jit_builder_create_in(&process_state);
+}
+
+AthrillJitBuilder *athrill_jit_builder_create_in(AthrillJitState *state)
+{
 	AthrillJitBuilder *b = (AthrillJitBuilder *)calloc(1U, sizeof(*b));
 
 	if (b == NULL) {
-		set_error("out of memory");
+		set_error(state, "out of memory");
 		return NULL;
 	}
-	b->c = sljit_create_compiler(NULL);
+	b->state = state;
+	b->c = create_compiler();
 	if (b->c == NULL) {
-		set_error("sljit_create_compiler failed");
+		set_error(state, "sljit_create_compiler failed");
 		free(b);
 		return NULL;
 	}
@@ -291,7 +368,7 @@ AthrillJitBuilder *athrill_jit_builder_create(void)
 	b->chain_entry = sljit_emit_label(b->c);
 	b->slots = (AthrillJitChainSlot *)calloc(JIT_CHAIN_SLOTS_MAX, sizeof(AthrillJitChainSlot));
 	if (b->slots == NULL) {
-		set_error("out of memory");
+		set_error(state, "out of memory");
 		athrill_jit_builder_abort(b);
 		return NULL;
 	}
@@ -874,6 +951,7 @@ void athrill_jit_chain_exit(AthrillJitBuilder *b, AthrillJitOperand slot_out, ui
 	}
 	slot = &b->slots[b->slot_num];
 	slot->tag = tag;
+	slot->state = b->state;
 	/* jump through the slot */
 	sljit_emit_ijump(b->c, SLJIT_JUMP, SLJIT_MEM0(), (sljit_sw)(uintptr_t)&slot->target);
 	/* the stub: unlinked, report the slot and exit (only reached through the slot) */
@@ -891,21 +969,27 @@ uint64 athrill_jit_chain_tag(const AthrillJitChainSlot *slot)
 
 void athrill_jit_chain_link(AthrillJitChainSlot *slot, const AthrillJitCode *next)
 {
-	if ((slot == NULL) || (next == NULL)) {
+	if ((slot == NULL) || (next == NULL) || (slot->state != next->state)) {
 		return;
 	}
+	AthrillJitState *state = next->state;
 	slot->target = next->chain_entry;
 	if (!slot->linked) {
 		slot->linked = TRUE;
-		slot->next_linked = jit_linked_slots;
-		jit_linked_slots = slot;
-		jit_linked_num++;
+		slot->next_linked = state->linked_slots;
+		state->linked_slots = slot;
+		state->linked_num++;
 	}
 }
 
 void athrill_jit_chain_unlink_all(void)
 {
-	AthrillJitChainSlot *slot = jit_linked_slots;
+	athrill_jit_state_unlink_all(&process_state);
+}
+
+void athrill_jit_state_unlink_all(AthrillJitState *state)
+{
+	AthrillJitChainSlot *slot = state->linked_slots;
 	AthrillJitChainSlot *next;
 
 	while (slot != NULL) {
@@ -915,16 +999,21 @@ void athrill_jit_chain_unlink_all(void)
 		slot->next_linked = NULL;
 		slot = next;
 	}
-	jit_linked_slots = NULL;
-	jit_linked_num = 0U;
-	if (jit_indirect_used != 0U) {
-		indirect_clear();
+	state->linked_slots = NULL;
+	state->linked_num = 0U;
+	if (state->indirect_used != 0U) {
+		indirect_clear(state);
 	}
 }
 
 uint32 athrill_jit_chain_links(void)
 {
-	return jit_linked_num;
+	return athrill_jit_state_links(&process_state);
+}
+
+uint32 athrill_jit_state_links(const AthrillJitState *state)
+{
+	return state->linked_num;
 }
 
 void athrill_jit_chain_indirect(AthrillJitBuilder *b, AthrillJitOperand pc)
@@ -932,6 +1021,7 @@ void athrill_jit_chain_indirect(AthrillJitBuilder *b, AthrillJitOperand pc)
 	sljit_s32 s;
 	sljit_sw sw;
 	struct sljit_jump *miss;
+	AthrillJitState *state = b->state;
 
 	if (b->failed) {
 		return;
@@ -943,15 +1033,15 @@ void athrill_jit_chain_indirect(AthrillJitBuilder *b, AthrillJitOperand pc)
 	if (!to_sljit(b, pc, &s, &sw)) {
 		return;
 	}
-	if (!jit_indirect_ready) {
-		indirect_clear();
+	if (!state->indirect_ready) {
+		indirect_clear(state);
 	}
-	/* R0 = pc; R1 = &jit_indirect[(pc >> 1) % entries] */
+	/* R0 = pc; R1 = &state->indirect[(pc >> 1) % entries] */
 	sljit_emit_op1(b->c, SLJIT_MOV, SLJIT_R0, 0, s, sw);
 	sljit_emit_op2(b->c, SLJIT_LSHR, SLJIT_R1, 0, SLJIT_R0, 0, SLJIT_IMM, 1);
 	sljit_emit_op2(b->c, SLJIT_AND, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)(ATHRILL_JIT_INDIRECT_ENTRIES - 1U));
 	sljit_emit_op2(b->c, SLJIT_SHL, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, 4);	/* sizeof(JitIndirectEntry) */
-	sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)(uintptr_t)jit_indirect);
+	sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)(uintptr_t)state->indirect);
 	sljit_emit_op1(b->c, SLJIT_MOV, SLJIT_R2, 0, SLJIT_MEM1(SLJIT_R1), 0);
 	miss = sljit_emit_cmp(b->c, SLJIT_NOT_EQUAL, SLJIT_R2, 0, SLJIT_R0, 0);
 	sljit_emit_ijump(b->c, SLJIT_JUMP, SLJIT_MEM1(SLJIT_R1), (sljit_sw)sizeof(uint64));
@@ -965,12 +1055,13 @@ void athrill_jit_chain_indirect_set(uint64 pc, const AthrillJitCode *next)
 	if ((next == NULL) || ((pc & 1U) != 0U)) {
 		return;
 	}
-	if (!jit_indirect_ready) {
-		indirect_clear();
+	AthrillJitState *state = next->state;
+	if (!state->indirect_ready) {
+		indirect_clear(state);
 	}
-	e = &jit_indirect[(pc >> 1) & (ATHRILL_JIT_INDIRECT_ENTRIES - 1U)];
+	e = &state->indirect[(pc >> 1) & (ATHRILL_JIT_INDIRECT_ENTRIES - 1U)];
 	if (e->pc == 1U) {
-		jit_indirect_used++;
+		state->indirect_used++;
 	}
 	e->pc = pc;
 	e->chain_entry = next->chain_entry;
@@ -1009,23 +1100,24 @@ AthrillJitCode *athrill_jit_builder_finish(AthrillJitBuilder *b)
 	sljit_emit_return(b->c, SLJIT_MOV, JIT_REG_DONE, 0);
 	err = sljit_get_compiler_error(b->c);
 	if (err != SLJIT_SUCCESS) {
-		set_error("sljit error %d while building", (int)err);
+		set_error(b->state, "sljit error %d while building", (int)err);
 		athrill_jit_builder_abort(b);
 		return NULL;
 	}
 	entry = sljit_generate_code(b->c, 0, NULL);
 	if (entry == NULL) {
-		set_error("sljit_generate_code failed (%d)", (int)sljit_get_compiler_error(b->c));
+		set_error(b->state, "sljit_generate_code failed (%d)", (int)sljit_get_compiler_error(b->c));
 		athrill_jit_builder_abort(b);
 		return NULL;
 	}
 	code = (AthrillJitCode *)malloc(sizeof(*code));
 	if (code == NULL) {
 		sljit_free_code(entry, NULL);
-		set_error("out of memory");
+		set_error(b->state, "out of memory");
 		athrill_jit_builder_abort(b);
 		return NULL;
 	}
+	code->state = b->state;
 	code->entry = entry;
 	code->chain_entry = (void *)sljit_get_label_addr(b->chain_entry);
 	code->size = (uint32)sljit_get_generated_code_size(b->c);
@@ -1064,9 +1156,10 @@ void athrill_jit_code_free(AthrillJitCode *code)
 	if (code == NULL) {
 		return;
 	}
+	AthrillJitState *state = code->state;
 	/* no link may point into this code, nor be one of its slots */
-	if ((jit_linked_slots != NULL) || (jit_indirect_used != 0U)) {
-		athrill_jit_chain_unlink_all();
+	if ((state->linked_slots != NULL) || (state->indirect_used != 0U)) {
+		athrill_jit_state_unlink_all(state);
 	}
 	sljit_free_code(code->entry, NULL);
 	free(code->slots);

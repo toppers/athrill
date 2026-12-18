@@ -1,7 +1,8 @@
+#include "athrill_machine_program.h"
 #include "elf_dwarf_array_type.h"
 #include "assert.h"
 
-static void elf_dwarf_build_array_dimension(DwarfDataArrayType *obj, ElfDwarfDieType *member)
+static void elf_dwarf_build_array_dimension(DwarfDataTypeState *state, DwarfDataArrayType *obj, ElfDwarfDieType *member)
 {
 	uint32 size;
 	int j;
@@ -32,14 +33,14 @@ static void elf_dwarf_build_array_dimension(DwarfDataArrayType *obj, ElfDwarfDie
 		case DW_AT_type:
 			break;
 		default:
-			dwarf_skip_unknown_attribute("array", member->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "array", member->offset, attr_type);
 			break;
 		}
 	}
 
 	return;
 }
-void elf_dwarf_build_array_type(ElfDwarfDieType *die)
+void elf_dwarf_build_array_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	int i;
 	uint32 size;
@@ -62,7 +63,7 @@ void elf_dwarf_build_array_type(ElfDwarfDieType *die)
 		switch (attr_type) {
 		case DW_AT_type:
 			offset = elf_dwarf_info_get_value(abbrev->attribute_form->data[i], attr, &size);
-			 err = dwarf_get_real_type_offset(offset, &obj->ref_debug_info_offset);
+			 err = dwarf_get_real_type_offset_from(state, offset, &obj->ref_debug_info_offset);
 			 if (err == STD_E_OK) {
 				 obj->is_valid_ref_debug_info_offset = TRUE;
 			 }
@@ -70,7 +71,7 @@ void elf_dwarf_build_array_type(ElfDwarfDieType *die)
 		case DW_AT_sibling:
 			break;
 		default:
-			dwarf_skip_unknown_attribute("array", die->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "array", die->offset, attr_type);
 			break;
 		}
 	}
@@ -80,22 +81,27 @@ void elf_dwarf_build_array_type(ElfDwarfDieType *die)
 		if (member->abbrev_info->tag != DW_TAG_subrange_type) {
 			continue;
 		}
-		elf_dwarf_build_array_dimension(obj, member);
+		elf_dwarf_build_array_dimension(state, obj, member);
 	}
 
 
 	obj->info.die = die;
 	//printf("typedef=%s ref_offset=0x%x\n", obj->info.typename, obj->ref_debug_info_offset);
 
-	dwarf_register_data_type(&obj->info);
+	dwarf_register_data_type_from(state, &obj->info);
 
 	return;
 }
 
-void elf_dwarf_resolve_array_type(void)
+void elf_dwarf_build_array_type(ElfDwarfDieType *die)
+{
+	elf_dwarf_build_array_type_from(athrill_current_program()->types, die);
+}
+
+void elf_dwarf_resolve_array_type_from(DwarfDataTypeState *state)
 {
 	int i;
-	ElfPointerArrayType	*my_types = dwarf_get_data_types(DATA_TYPE_ARRAY);
+	ElfPointerArrayType	*my_types = dwarf_get_data_types_from(state, DATA_TYPE_ARRAY);
 	DwarfDataTypedefType *obj;
 	if (my_types == NULL) {
 		return;
@@ -108,7 +114,7 @@ void elf_dwarf_resolve_array_type(void)
 		if (obj->is_valid_ref_debug_info_offset == FALSE) {
 			continue;
 		}
-		obj->ref = elf_dwarf_get_data_type(obj->ref_debug_info_offset);
+		obj->ref = elf_dwarf_get_data_type_from(state, obj->ref_debug_info_offset);
 		if (obj->ref == NULL) {
 			//printf("Not supported:unknown typeref(%s) debug_offset=0x%x\n", obj->info.typename, obj->ref_debug_info_offset);
 		}
@@ -117,4 +123,9 @@ void elf_dwarf_resolve_array_type(void)
 		}
 	}
 	return;
+}
+
+void elf_dwarf_resolve_array_type(void)
+{
+	elf_dwarf_resolve_array_type_from(athrill_current_program()->types);
 }

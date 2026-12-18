@@ -13,6 +13,11 @@ typedef struct {
 	void (*invalidate_code)(AthrillAddrType address, uint32 size);
 } AthrillHostFunctionTargetOps;
 
+typedef struct HostFunctionState HostFunctionState;
+
+int athrill_host_function_find_from(const HostFunctionState *state, AthrillAddrType address);
+std_bool athrill_host_function_invoke_from(HostFunctionState *state, CoreIdType core_id, int function_id);
+
 void athrill_host_function_register_target(const AthrillHostFunctionTargetOps *ops);
 Std_ReturnType athrill_host_function_init(void);
 int athrill_host_function_find(AthrillAddrType address);

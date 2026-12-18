@@ -4,6 +4,18 @@ enable_language(CXX)
 
 option(ATHRILL_ENABLE_HAKONIWA "Enable Hakoniwa lockstep asset support" OFF)
 option(ATHRILL_ENABLE_GDB_RSP "Enable the GDB remote serial protocol server (target must provide register access)" OFF)
+option(ATHRILL_ENABLE_MULTI_INSTANCE "Use thread-local machine bindings" OFF)
+if(ATHRILL_ENABLE_MULTI_INSTANCE)
+    if(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
+        if(NOT ATHRILL_TARGET_HAS_INITIAL_MPU_MAP)
+            message(FATAL_ERROR
+                "ATHRILL_ENABLE_MULTI_INSTANCE requires the target to define athrill_initial_mpu_address_map")
+        endif()
+        add_compile_definitions(ATHRILL_ENABLE_MULTI_INSTANCE ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
+    else()
+        message(STATUS "Athrill: this target supports one machine per process")
+    endif()
+endif()
 
 set(ATHRILL_ADDRESS_WIDTH "32" CACHE STRING "Athrill bus address width (32 or 64)")
 set_property(CACHE ATHRILL_ADDRESS_WIDTH PROPERTY STRINGS 32 64)
@@ -108,6 +120,7 @@ else()
 endif()
 
 set(ATHRILL_MAIN_SOURCES
+	"${ATHRILL_SRC_DIR}/main/machine/athrill_machine.cpp"
 	"${ATHRILL_SRC_DIR}/main/cpuemu.cpp"
 	"${ATHRILL_SRC_DIR}/main/console_input.cpp"
 	"${ATHRILL_SRC_DIR}/main/console_input_buffer.c"
@@ -121,6 +134,10 @@ set(ATHRILL_MAIN_SOURCES
     "${ATHRILL_SRC_DIR}/debugger/executor/cpu_control/dbg_cpu_control.c"
     "${ATHRILL_SRC_DIR}/debugger/executor/cpu_control/dbg_cpu_thread_control.c"
 )
+if(NOT ATHRILL_TARGET_HAS_CONSOLE_INPUT)
+    list(APPEND ATHRILL_MAIN_SOURCES
+        "${ATHRILL_SRC_DIR}/main/target_console_input_disabled.c")
+endif()
 if(ATHRILL_ENABLE_GDB_RSP)
     list(APPEND ATHRILL_MAIN_SOURCES
         "${ATHRILL_SRC_DIR}/debugger/rsp/gdb_rsp.c")

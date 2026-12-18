@@ -6,12 +6,7 @@
 #include "mpu_ops.h"
 #include <stdio.h>
 
-typedef enum {
-	BUS_ACCESS_TYPE_NONE = 0,
-	BUS_ACCESS_TYPE_READ,
-	BUS_ACCESS_TYPE_WRITE,
-} BusAccessType;
-#define BUS_ACCESS_LOG_SIZE	128
+#include "athrill_bus_log.h"
 
 extern void bus_access_set_log(BusAccessType type, uint32 size, AthrillAddrType access_addr, uint32 data);
 extern Std_ReturnType bus_access_get_log(BusAccessType *type, uint32 *size, AthrillAddrType *access_addr, uint32 *data);

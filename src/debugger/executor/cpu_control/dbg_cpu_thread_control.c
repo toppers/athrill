@@ -1,4 +1,5 @@
 #include "cpu_control/dbg_cpu_thread_control.h"
+#include "athrill_machine_thread.h"
 #include "std_types.h"
 #include "target/target_os_api.h"
 #include <stdio.h>
@@ -65,11 +66,37 @@ static void *cpuemu_thread_run(void* arg)
 	return NULL;
 }
 #endif
+typedef struct {
+	void *(*run)(void *);
+	void *machine;
+} CpuThreadStart;
+
+static void *run_cpu_thread(void *arg)
+{
+	CpuThreadStart start = *(CpuThreadStart *)arg;
+	free(arg);
+	void *previous = athrill_exchange_thread_machine(start.machine);
+	void *result = start.run(NULL);
+	(void)athrill_exchange_thread_machine(previous);
+	return result;
+}
+
 void cputhr_control_start(void *(*cpu_run) (void *))
 {
 	osdep_thread_t thread;
+	CpuThreadStart *start = malloc(sizeof(*start));
 	cputhr_state = THREAD_STATE_RUNNING;
-	osdep_thread_create(&thread, cpu_run, NULL);
+	if (start == NULL) {
+		fputs("ERROR: can not allocate debugger CPU thread arguments\n", stderr);
+		exit(1);
+	}
+	start->run = cpu_run;
+	start->machine = athrill_current_thread_machine();
+	if (osdep_thread_create(&thread, run_cpu_thread, start) != 0) {
+		free(start);
+		fputs("ERROR: can not start debugger CPU thread\n", stderr);
+		exit(1);
+	}
 }
 
 

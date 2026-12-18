@@ -1,3 +1,4 @@
+#include "athrill_machine_program.h"
 #include "cpu.h"
 #include "bus.h"
 #include "cpu_control/dbg_cpu_callback.h"
@@ -15,7 +16,7 @@ void dbg_cpu_callback_set_gdb_mode(std_bool enabled)
 	dbg_cpu_callback_gdb_mode = enabled;
 }
 
-void dbg_notify_cpu_clock_supply_start(const TargetCoreType *core)
+void dbg_notify_cpu_clock_supply_start_from(SymbolState *symbols, const TargetCoreType *core)
 {
 	CoreIdType core_id;
 	bool need_stop = FALSE;
@@ -43,9 +44,9 @@ void dbg_notify_cpu_clock_supply_start(const TargetCoreType *core)
 		 AthrillAddrType funcaddr;
 		 int funcid;
 		 need_stop = TRUE;
-		 funcid = symbol_pc2funcid(pc, &funcaddr);
+		 funcid = symbol_pc2funcid_from(symbols, pc, &funcaddr);
 		 if (funcid >= 0) {
-			 if (dbg_cpu_callback_gdb_mode == FALSE) printf("\nHIT break:0x%" ATHRILL_ADDR_HEX_FORMAT " %s(+0x%" ATHRILL_ADDR_HEX_FORMAT ")\n", pc, symbol_funcid2funcname(funcid), pc - funcaddr);
+			 if (dbg_cpu_callback_gdb_mode == FALSE) printf("\nHIT break:0x%" ATHRILL_ADDR_HEX_FORMAT " %s(+0x%" ATHRILL_ADDR_HEX_FORMAT ")\n", pc, symbol_funcid2funcname_from(symbols, funcid), pc - funcaddr);
 		 }
 		 else {
 			 if (dbg_cpu_callback_gdb_mode == FALSE) printf("\nHIT break:0x%" ATHRILL_ADDR_HEX_FORMAT "\n", pc);
@@ -82,7 +83,12 @@ void dbg_notify_cpu_clock_supply_start(const TargetCoreType *core)
 	return;
 }
 
-void dbg_notify_cpu_clock_supply_end(const TargetCoreType *core, const DbgCpuCallbackFuncEnableType *enable_dbg)
+void dbg_notify_cpu_clock_supply_start(const TargetCoreType *core)
+{
+	dbg_notify_cpu_clock_supply_start_from(athrill_current_program()->symbols, core);
+}
+
+void dbg_notify_cpu_clock_supply_end_from(SymbolState *symbols, const TargetCoreType *core, const DbgCpuCallbackFuncEnableType *enable_dbg)
 {
 	AthrillAddrType pc = cpu_get_pc(core);
 	uint32 sp = cpu_get_sp(core);
@@ -95,13 +101,13 @@ void dbg_notify_cpu_clock_supply_end(const TargetCoreType *core, const DbgCpuCal
 	 * call callback
 	 */
 	if (enable_dbg->enable_ft == TRUE) {
-		cpuctrl_set_func_log_trace(core->core_id, pc, sp);
+		cpuctrl_set_func_log_trace_from(symbols, core->core_id, pc, sp);
 	}
 	if (enable_dbg->enable_prof == TRUE) {
-		cpuctrl_profile_collect(core->core_id, pc);
+		cpuctrl_profile_collect_from(symbols, core->core_id, pc);
 	}
 	if (enable_dbg->enable_bt == TRUE) {
-		cpuctrl_set_stack_pointer(sp);
+		cpuctrl_set_stack_pointer_from(symbols, sp);
 	}
 	if (enable_dbg->enable_watch == TRUE) {
 		/*
@@ -117,14 +123,14 @@ void dbg_notify_cpu_clock_supply_end(const TargetCoreType *core, const DbgCpuCal
 				break;
 			}
 			if (type == BUS_ACCESS_TYPE_READ) {
-				inx = cpuctrl_is_break_read_access(access_addr, size);
+				inx = cpuctrl_is_break_read_access_from(symbols, access_addr, size);
 				if (inx >= 0) {
 					need_stop = TRUE;
 					printf("\nore%d HIT watch data : read access : [%u] 0x%" ATHRILL_ADDR_HEX_FORMAT " 0x%x %u\n", core->core_id, inx, access_addr, last_data, size);
 				}
 			}
 			else if (type == BUS_ACCESS_TYPE_WRITE) {
-				inx = cpuctrl_is_break_write_access(access_addr, size);
+				inx = cpuctrl_is_break_write_access_from(symbols, access_addr, size);
 				if (inx >= 0) {
 					need_stop = TRUE;
 					printf("\ncore%d HIT watch data : write access : [%u] 0x%" ATHRILL_ADDR_HEX_FORMAT " 0x%x %u\n", core->core_id, inx, access_addr, last_data, size);
@@ -138,4 +144,9 @@ void dbg_notify_cpu_clock_supply_end(const TargetCoreType *core, const DbgCpuCal
 	}
 
 	return;
+}
+
+void dbg_notify_cpu_clock_supply_end(const TargetCoreType *core, const DbgCpuCallbackFuncEnableType *enable_dbg)
+{
+	dbg_notify_cpu_clock_supply_end_from(athrill_current_program()->symbols, core, enable_dbg);
 }

@@ -1,4 +1,5 @@
 #include "mpu_malloc.h"
+#include "mpu.h"
 #include "mpu_ops.h"
 #include "assert.h"
 #include <string.h>
@@ -102,24 +103,14 @@ typedef struct {
     uint32	bitfreenum;
 } MallocRegionUnitType;
 
-typedef struct {
+typedef struct MallocRegionGroup {
     uint32 unit_num;
     MallocRegionUnitType unit[MallocSize_Num];
 } MallocRegionGroupType;
 
-typedef struct {
-    uint32 group_num;
-    MallocRegionGroupType **groups;
-} MallocRegionType;
-
-static MallocRegionType malloc_region = {
-    0,
-    NULL,
-};
-
-
 uint32 mpu_malloc_get_memory(uint32 size)
 {
+    MpuMallocState *state = &mpu_address_map.malloc_state;
     int i;
     int j;
     int candidate_index = -1;
@@ -137,9 +128,9 @@ uint32 mpu_malloc_get_memory(uint32 size)
     }
 
     for (i = candidate_index; i < MallocSize_Num; i++) {
-        for (j = 0; j < malloc_region.group_num; j++) {
-            if (malloc_region.groups[j]->unit[i].bitfreenum > 0) {
-                unit = &malloc_region.groups[j]->unit[i];
+        for (j = 0; j < state->group_num; j++) {
+            if (state->groups[j]->unit[i].bitfreenum > 0) {
+                unit = &state->groups[j]->unit[i];
                 goto done;
             }
         }
@@ -164,12 +155,13 @@ done:
 
 static MallocRegionUnitType* search_unit(uint32 addr, int* indexp)
 {
+    MpuMallocState *state = &mpu_address_map.malloc_state;
     int i;
     int j;
     MallocRegionUnitType *unit = NULL;
     for (i = 0; i < MallocSize_Num; i++) {
-        for (j = 0; j < malloc_region.group_num; j++) {
-            unit = &malloc_region.groups[j]->unit[i];
+        for (j = 0; j < state->group_num; j++) {
+            unit = &state->groups[j]->unit[i];
             if ((unit->region->start <= addr) &&
                                         (addr < (unit->region->start + unit->region->size))) {
                 *indexp = i;
@@ -253,39 +245,40 @@ static bool group_has_free_unit(MallocRegionGroupType *group)
     return FALSE;
 }
 
-static MallocRegionGroupType* group_alloc(void)
+static MallocRegionGroupType* group_alloc(MpuMallocState *state)
 {
-    int index = malloc_region.group_num;
+    int index = state->group_num;
 
-    malloc_region.group_num++;
-    malloc_region.groups = (MallocRegionGroupType**)realloc(malloc_region.groups, 
-                                malloc_region.group_num * sizeof(MallocRegionGroupType*));
-    ASSERT(malloc_region.groups != NULL);
+    state->group_num++;
+    state->groups = (MallocRegionGroupType**)realloc(state->groups,
+                                state->group_num * sizeof(MallocRegionGroupType*));
+    ASSERT(state->groups != NULL);
 
-    malloc_region.groups[index] = (MallocRegionGroupType*)malloc(sizeof(MallocRegionGroupType));
-    ASSERT(malloc_region.groups[index] != NULL);
+    state->groups[index] = (MallocRegionGroupType*)malloc(sizeof(MallocRegionGroupType));
+    ASSERT(state->groups[index] != NULL);
 
-    group_init(malloc_region.groups[index]);
-    return malloc_region.groups[index];
+    group_init(state->groups[index]);
+    return state->groups[index];
 }
 
-static MallocRegionGroupType* group_get(void)
+static MallocRegionGroupType* group_get(MpuMallocState *state)
 {
     int index;
-    if (malloc_region.groups == NULL) {
-        return group_alloc();
+    if (state->groups == NULL) {
+        return group_alloc(state);
     }
-    index = malloc_region.group_num - 1;
-    MallocRegionGroupType *group = malloc_region.groups[index];
+    index = state->group_num - 1;
+    MallocRegionGroupType *group = state->groups[index];
     if (group_has_free_unit(group) == TRUE) {
         return group;
     }
-    return group_alloc();
+    return group_alloc(state);
 }
 
 void  mpu_malloc_add_region(MpuAddressRegionType *region)
 {
-    MallocRegionGroupType* group = group_get();
+    MpuMallocState *state = &mpu_address_map.malloc_state;
+    MallocRegionGroupType* group = group_get(state);
     group_add_region(group, region);
     return;
 }

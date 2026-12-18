@@ -615,6 +615,67 @@ static void test_chain_indirect(void)
 	athrill_jit_code_free(a);
 }
 
+/* The same guest PC can resolve to different code in two domains. */
+static AthrillJitCode *domain_indirect(AthrillJitState *state)
+{
+	AthrillJitBuilder *b = athrill_jit_builder_create_in(state);
+
+	athrill_jit_chain_indirect(b, athrill_jit_core(offsetof(IndirectCore, next_pc), 8));
+	athrill_jit_count(b, 1U);
+	return athrill_jit_builder_finish(b);
+}
+
+static AthrillJitCode *domain_target(AthrillJitState *state, uint32 count)
+{
+	AthrillJitBuilder *b = athrill_jit_builder_create_in(state);
+
+	athrill_jit_count(b, count);
+	return athrill_jit_builder_finish(b);
+}
+
+static void test_domains(void)
+{
+	AthrillJitState *one = athrill_jit_state_create();
+	AthrillJitState *two = athrill_jit_state_create();
+	IndirectCore core = { 0 };
+	AthrillJitCode *a;
+	AthrillJitCode *b;
+	AthrillJitCode *target_a;
+	AthrillJitCode *target_b;
+
+	CHECK((one != NULL) && (two != NULL), "domains: allocation");
+	if ((one == NULL) || (two == NULL)) {
+		athrill_jit_state_destroy(one);
+		athrill_jit_state_destroy(two);
+		return;
+	}
+	a = domain_indirect(one);
+	b = domain_indirect(two);
+	target_a = domain_target(one, 2U);
+	target_b = domain_target(two, 3U);
+	CHECK((a != NULL) && (b != NULL) && (target_a != NULL) && (target_b != NULL), "domains: code");
+	if ((a != NULL) && (b != NULL) && (target_a != NULL) && (target_b != NULL)) {
+		core.next_pc = 0x40001234ULL;
+		athrill_jit_chain_indirect_set(core.next_pc, target_a);
+		athrill_jit_chain_indirect_set(core.next_pc, target_b);
+		CHECK(athrill_jit_code_run(a, &core, NULL) == 2U, "domains: first indirect hit");
+		CHECK(athrill_jit_code_run(b, &core, NULL) == 3U, "domains: second indirect hit");
+		athrill_jit_state_unlink_all(one);
+		CHECK(athrill_jit_code_run(a, &core, NULL) == 1U, "domains: first indirect miss");
+		CHECK(athrill_jit_code_run(b, &core, NULL) == 3U, "domains: second indirect unchanged");
+		athrill_jit_chain_indirect_set(core.next_pc, target_a);
+	}
+	athrill_jit_code_free(a);
+	athrill_jit_code_free(target_a);
+	athrill_jit_state_destroy(one);
+	if ((b != NULL) && (target_b != NULL)) {
+		CHECK(athrill_jit_code_run(b, &core, NULL) == 3U, "domains: after first freed");
+	}
+	athrill_jit_code_free(b);
+	athrill_jit_code_free(target_b);
+	athrill_jit_state_destroy(two);
+}
+
 /* ------------------------------------------------------------------ */
 /* 3. conditions                                                       */
 
@@ -1528,6 +1589,7 @@ int main(void)
 	test_temps();
 	test_chain();
 	test_chain_indirect();
+	test_domains();
 	test_conditions();
 	test_set_if();
 	test_exit_if();

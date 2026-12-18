@@ -1,4 +1,5 @@
 #include "athrill_mpthread.h"
+#include "athrill_machine_thread.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -15,6 +16,7 @@ typedef struct {
     uint32              timeout;
     MpthrStatusType     status;
     MpthrOperationType  *op;
+	void *machine;
 	osdep_thread_t           thread;
     osdep_mutex_t     mutex;
     osdep_cond_t      cond;
@@ -31,6 +33,7 @@ static void *mpthread_run(void *arg)
     MpthrInfoType *infop = ((MpthrInfoType*)arg);
     MpthrIdType id = infop->id;
     struct timespec abstime;
+	void *previous = athrill_exchange_thread_machine(infop->machine);
 
     mpthread_info[id].op->do_init(id);
 
@@ -53,6 +56,7 @@ static void *mpthread_run(void *arg)
 
         mpthread_lock(id);
     }
+	(void)athrill_exchange_thread_machine(previous);
     return NULL;
 }
 
@@ -81,6 +85,7 @@ Std_ReturnType mpthread_register(MpthrIdType *id, MpthrOperationType *op)
     mpthread_info[new_id].timeout = 0;
     mpthread_info[new_id].status = MPTHR_STATUS_INITIALIZING;
     mpthread_info[new_id].op = op;
+	mpthread_info[new_id].machine = athrill_current_thread_machine();
 
     osdep_mutex_init(&mpthread_info[new_id].mutex);
     osdep_cond_init(&mpthread_info[new_id].cond);

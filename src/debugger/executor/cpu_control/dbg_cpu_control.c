@@ -1,3 +1,4 @@
+#include "athrill_machine_program.h"
 #include "cpu_control/dbg_cpu_control.h"
 #include "cpu.h"
 #include "cpu_config.h"
@@ -73,13 +74,18 @@ static uint32 current_pc;
 static uint32 current_sp;
 static uint32 current_access_glid = -1;
 
-void dbg_cpu_callback_start(uint32 pc, uint32 sp)
+void dbg_cpu_callback_start_from(SymbolState *symbols, uint32 pc, uint32 sp)
 {
 	AthrillAddrType funcpc;
 	current_pc = pc;
-	current_funcid = symbol_pc2funcid(pc, &funcpc);
+	current_funcid = symbol_pc2funcid_from(symbols, pc, &funcpc);
 	current_sp = sp;
 	return;
+}
+
+void dbg_cpu_callback_start(uint32 pc, uint32 sp)
+{
+	dbg_cpu_callback_start_from(athrill_current_program()->symbols, pc, sp);
 }
 
 typedef struct {
@@ -233,7 +239,7 @@ static void cpuctrl_init_func_log_trace(void)
 	return;
 }
 
-void cpuctrl_set_func_log_trace(uint32 coreId, uint32 pc, uint32 sp)
+void cpuctrl_set_func_log_trace_from(SymbolState *symbols, uint32 coreId, uint32 pc, uint32 sp)
 {
 	uint32 inx;
 	uint32 next;
@@ -241,11 +247,11 @@ void cpuctrl_set_func_log_trace(uint32 coreId, uint32 pc, uint32 sp)
 	char *funcname;
 	int funcid;
 
-	funcid = symbol_pc2funcid(pc, &funcpc);
+	funcid = symbol_pc2funcid_from(symbols, pc, &funcpc);
 	if (funcid < 0) {
 		return;
 	}
-	funcname = symbol_funcid2funcname(funcid);
+	funcname = symbol_funcid2funcname_from(symbols, funcid);
 
 	if (dbg_func_log_trace[coreId].lognum > 0) {
 		inx = dbg_func_log_trace[coreId].current;
@@ -270,6 +276,11 @@ void cpuctrl_set_func_log_trace(uint32 coreId, uint32 pc, uint32 sp)
 		dbg_func_log_trace[coreId].lognum++;
 	}
 	return;
+}
+
+void cpuctrl_set_func_log_trace(uint32 coreId, uint32 pc, uint32 sp)
+{
+	cpuctrl_set_func_log_trace_from(athrill_current_program()->symbols, coreId, pc, sp);
 }
 uint32 cpuctrl_get_func_log_trace_num(uint32 coreId)
 {
@@ -458,7 +469,7 @@ static bool data_access_object_write_filter(const void *p)
 }
 #endif /* SUPRESS_DETECT_WARNING_MESSAGE */
 
-static void cpuctrl_access_context_add(uint8 access_type, DataAccessInfoType *access_info)
+static void cpuctrl_access_context_add(SymbolState *symbols, uint8 access_type, DataAccessInfoType *access_info)
 {
 	DataAccessContextType context;
 	int glid;
@@ -468,7 +479,7 @@ static void cpuctrl_access_context_add(uint8 access_type, DataAccessInfoType *ac
 	CpuEmuElapsType elaps;
 	DataAccessInfoHeadType *acp = &access_info->head;
 
-	glid = symbol_addr2glid(current_sp, &gladdr);
+	glid = symbol_addr2glid_from(symbols, current_sp, &gladdr);
 	if (glid < 0) {
 		return;
 	}
@@ -483,9 +494,9 @@ static void cpuctrl_access_context_add(uint8 access_type, DataAccessInfoType *ac
 		void *write_objp = object_container_find_first(acp->access_context, data_access_object_write_filter);
 		if (write_objp == NULL) {
 			printf("WARNING: Unitialized data read : variable=>%s : %s()@%s\n",
-					symbol_glid2glname(current_access_glid),
-					symbol_funcid2funcname(current_funcid),
-					symbol_glid2glname(glid));
+					symbol_glid2glname_from(symbols, current_access_glid),
+					symbol_funcid2funcname_from(symbols, current_funcid),
+					symbol_glid2glname_from(symbols, glid));
 		}
 #endif
 	}
@@ -524,7 +535,7 @@ static void cpuctrl_access_context_add(uint8 access_type, DataAccessInfoType *ac
 
 	return;
 }
-static void cpuctrl_set_access(uint32 access_type, AthrillAddrType access_addr, uint32 size)
+static void cpuctrl_set_access(SymbolState *symbols, uint32 access_type, AthrillAddrType access_addr, uint32 size)
 {
 	uint32 i;
 	sint32 prev_glid = -1;
@@ -536,7 +547,7 @@ static void cpuctrl_set_access(uint32 access_type, AthrillAddrType access_addr, 
 #endif
 
 	for (i = 0; i < size; i++) {
-		glid = symbol_addr2glid(access_addr + i, &gladdr);
+		glid = symbol_addr2glid_from(symbols, access_addr + i, &gladdr);
 		if (glid < 0) {
 			continue;
 		}
@@ -551,7 +562,7 @@ static void cpuctrl_set_access(uint32 access_type, AthrillAddrType access_addr, 
 		if (access_infop == NULL) {
 			continue;
 		}
-		cpuctrl_access_context_add(access_type, access_infop);
+		cpuctrl_access_context_add(symbols, access_type, access_infop);
 		prev_glid = glid;
 	}
 
@@ -565,13 +576,13 @@ static void cpuctrl_set_access(uint32 access_type, AthrillAddrType access_addr, 
 
 		if ((type != DEVICE) && (is_malloc == FALSE)) {
 			AthrillAddrType gladdr;
-			int stack_glid = symbol_addr2glid(current_sp, &gladdr);
+			int stack_glid = symbol_addr2glid_from(symbols, current_sp, &gladdr);
 
 			printf("WARNING: Found invalid data write on not variable region(addr=0x%x size=%u) : %s(0x%x)@%s\n",
 					access_addr, size,
-					symbol_funcid2funcname(current_funcid),
+					symbol_funcid2funcname_from(symbols, current_funcid),
 					current_pc,
-					(stack_glid > 0) ? symbol_glid2glname(stack_glid) : "unknown_stack");
+					(stack_glid > 0) ? symbol_glid2glname_from(symbols, stack_glid) : "unknown_stack");
 		}
 	}
 #endif
@@ -579,35 +590,36 @@ static void cpuctrl_set_access(uint32 access_type, AthrillAddrType access_addr, 
 }
 bool cpu_may_store_on_stack_overflow(uint32 start_addr, uint32 size)
 {
+	SymbolState *symbols = athrill_current_program()->symbols;
 	uint32 i;
 	sint32 glid;
 	AthrillAddrType gladdr;
 
-	int stack_glid = symbol_addr2glid(current_sp, &gladdr);
+	int stack_glid = symbol_addr2glid_from(symbols, current_sp, &gladdr);
 
 	for (i = 0; i < size; i++) {
-		glid = symbol_addr2glid(start_addr + i, &gladdr);
+		glid = symbol_addr2glid_from(symbols, start_addr + i, &gladdr);
 		if (glid != stack_glid) {
 			//printf("i=%d glid=%s stack_glid=%s\n", i, symbol_glid2glname(glid), symbol_glid2glname(stack_glid));
 			printf("ERROR: Found invalid data write over stack(addr=0x%x size=%u) : %s(0x%x)@%s\n",
 					start_addr, size,
-					symbol_funcid2funcname(current_funcid),
+					symbol_funcid2funcname_from(symbols, current_funcid),
 					current_pc,
-					(stack_glid > 0) ? symbol_glid2glname(stack_glid) : "unknown_stack");
+					(stack_glid > 0) ? symbol_glid2glname_from(symbols, stack_glid) : "unknown_stack");
 			return TRUE;
 		}
 	}
 	return FALSE;
 }
 
-int cpuctrl_is_break_read_access(AthrillAddrType access_addr, uint32 size)
+int cpuctrl_is_break_read_access_from(SymbolState *symbols, AthrillAddrType access_addr, uint32 size)
 {
 	uint32 i;
 	uint32 watch_start;
 	uint32 watch_end;
 	uint32 access_end = access_addr + size;
 
-	cpuctrl_set_access(ACCESS_TYPE_READ, access_addr, size);
+	cpuctrl_set_access(symbols, ACCESS_TYPE_READ, access_addr, size);
 
 	for (i = 0; i < DBG_CPU_CONTROL_WATCH_DATA_SETSIZE; i++) {
 		if (dbg_cpuctrl_data_watch_points[i].is_set == FALSE) {
@@ -629,14 +641,19 @@ int cpuctrl_is_break_read_access(AthrillAddrType access_addr, uint32 size)
 	return -1;
 }
 
-int cpuctrl_is_break_write_access(AthrillAddrType access_addr, uint32 size)
+int cpuctrl_is_break_read_access(AthrillAddrType access_addr, uint32 size)
+{
+	return cpuctrl_is_break_read_access_from(athrill_current_program()->symbols, access_addr, size);
+}
+
+int cpuctrl_is_break_write_access_from(SymbolState *symbols, AthrillAddrType access_addr, uint32 size)
 {
 	uint32 i;
 	uint32 watch_start;
 	uint32 watch_end;
 	uint32 access_end = access_addr + size;
 
-	cpuctrl_set_access(ACCESS_TYPE_WRITE, access_addr, size);
+	cpuctrl_set_access(symbols, ACCESS_TYPE_WRITE, access_addr, size);
 
 	for (i = 0; i < DBG_CPU_CONTROL_WATCH_DATA_SETSIZE; i++) {
 		if (dbg_cpuctrl_data_watch_points[i].is_set == FALSE) {
@@ -658,6 +675,11 @@ int cpuctrl_is_break_write_access(AthrillAddrType access_addr, uint32 size)
 		return i;
 	}
 	return -1;
+}
+
+int cpuctrl_is_break_write_access(AthrillAddrType access_addr, uint32 size)
+{
+	return cpuctrl_is_break_write_access_from(athrill_current_program()->symbols, access_addr, size);
 }
 bool cpuctrl_get_data_watch_point(uint32 index, uint32 *addrp, uint32 *sizep, DataWatchPointEumType *type)
 {
@@ -779,9 +801,10 @@ static void cpuctrl_init_func_log_trace(void);
 
 void cpuctrl_init(void)
 {
+	SymbolState *symbols = athrill_current_program()->symbols;
 	uint32 i;
-	uint32 func_num = symbol_get_func_num();
-	uint32 gl_num = symbol_get_gl_num();
+	uint32 func_num = symbol_get_func_num_from(symbols);
+	uint32 gl_num = symbol_get_gl_num_from(symbols);
 	uint32 coreId;
 
 
@@ -801,9 +824,9 @@ void cpuctrl_init(void)
 
 	data_access_info_table_gl = malloc(gl_num * sizeof(DataAccessInfoType *));
 	for (i = 0; i < gl_num; i++) {
-		uint32 type = mpu_address_region_type_get(symbol_glid2gladdr(i), NULL);
+		uint32 type = mpu_address_region_type_get(symbol_glid2gladdr_from(symbols, i), NULL);
 		if (type != REGION_UNKNOWN) {
-			data_access_info[i].region_type = mpu_address_region_type_get(symbol_glid2gladdr(i), NULL);
+			data_access_info[i].region_type = mpu_address_region_type_get(symbol_glid2gladdr_from(symbols, i), NULL);
 			data_access_info_table_gl[i] = &data_access_info[i];
 		}
 		else {
@@ -815,19 +838,19 @@ void cpuctrl_init(void)
 
 	return;
 }
-void cpuctrl_profile_collect(uint32 coreId, uint32 pc)
+void cpuctrl_profile_collect_from(SymbolState *symbols, uint32 coreId, uint32 pc)
 {
 	int funcid;
 	uint32 funcpc;
 	AthrillAddrType funcaddr;
 	CpuEmuElapsType elaps;
 
-	funcid = symbol_pc2funcid(pc, &funcaddr);
+	funcid = symbol_pc2funcid_from(symbols, pc, &funcaddr);
 	if (funcid < 0) {
 		return;
 	}
 	cpuemu_get_elaps(&elaps);
-	funcpc = symbol_funcid2funcaddr(funcid);
+	funcpc = symbol_funcid2funcaddr_from(symbols, funcid);
 
 	if (pc == funcpc) {
 		/*
@@ -847,7 +870,7 @@ void cpuctrl_profile_collect(uint32 coreId, uint32 pc)
 	}
 	else if (CpuProfileCurrentInfo[coreId].current_funcid != funcid) {
 		uint32 i;
-		uint32 func_num = symbol_get_func_num();
+		uint32 func_num = symbol_get_func_num_from(symbols);
 
 		CpuProfileCurrentInfo[coreId].prev_funcid = CpuProfileCurrentInfo[coreId].current_funcid;
 
@@ -873,6 +896,11 @@ void cpuctrl_profile_collect(uint32 coreId, uint32 pc)
 	CpuProfile[coreId][funcid].func_time++;
 	return;
 }
+
+void cpuctrl_profile_collect(uint32 coreId, uint32 pc)
+{
+	cpuctrl_profile_collect_from(athrill_current_program()->symbols, coreId, pc);
+}
 void cpuctrl_profile_get(uint32 coreId, uint32 funcid, CpuProfileType *profile)
 {
 	*profile = CpuProfile[coreId][funcid];
@@ -888,7 +916,7 @@ typedef struct {
 } DbgFuncFrameType;
 static DbgFuncFrameType dbg_func_frame[DBG_STACK_NUM];
 
-void cpuctrl_set_stack_pointer(uint32 sp)
+void cpuctrl_set_stack_pointer_from(SymbolState *symbols, uint32 sp)
 {
 	uint32 inx;
 	uint32 next;
@@ -896,7 +924,7 @@ void cpuctrl_set_stack_pointer(uint32 sp)
 	AthrillAddrType gladdr;
 	int glid;
 
-	glid = symbol_addr2glid(sp, &gladdr);
+	glid = symbol_addr2glid_from(symbols, sp, &gladdr);
 	if (glid < 0) {
 		return;
 	}
@@ -930,6 +958,11 @@ void cpuctrl_set_stack_pointer(uint32 sp)
 	dbg_func_frame[glid].sp[next] = sp;
 	dbg_func_frame[glid].lognum++;
 	return;
+}
+
+void cpuctrl_set_stack_pointer(uint32 sp)
+{
+	cpuctrl_set_stack_pointer_from(athrill_current_program()->symbols, sp);
 }
 
 Std_ReturnType cpuctrl_get_stack_pointer(int glid, uint32 bt_number, uint32 *sp)

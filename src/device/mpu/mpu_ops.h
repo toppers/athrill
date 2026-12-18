@@ -3,13 +3,21 @@
 
 #include "std_types.h"
 
+struct MpuAddressMap;
+
 extern Std_ReturnType mpu_get_data8(CoreIdType core_id, AthrillAddrType addr, uint8 *data);
+extern Std_ReturnType mpu_get_data8_for(struct MpuAddressMap *map, CoreIdType core_id, AthrillAddrType addr, uint8 *data);
 extern Std_ReturnType mpu_get_data16(CoreIdType core_id, AthrillAddrType addr, uint16 *data);
+extern Std_ReturnType mpu_get_data16_for(struct MpuAddressMap *map, CoreIdType core_id, AthrillAddrType addr, uint16 *data);
 extern Std_ReturnType mpu_get_data32(CoreIdType core_id, AthrillAddrType addr, uint32 *data);
+extern Std_ReturnType mpu_get_data32_for(struct MpuAddressMap *map, CoreIdType core_id, AthrillAddrType addr, uint32 *data);
 
 extern Std_ReturnType mpu_put_data8(CoreIdType core_id, AthrillAddrType addr, uint8 data);
+extern Std_ReturnType mpu_put_data8_for(struct MpuAddressMap *map, CoreIdType core_id, AthrillAddrType addr, uint8 data);
 extern Std_ReturnType mpu_put_data16(CoreIdType core_id, AthrillAddrType addr, uint16 data);
+extern Std_ReturnType mpu_put_data16_for(struct MpuAddressMap *map, CoreIdType core_id, AthrillAddrType addr, uint16 data);
 extern Std_ReturnType mpu_put_data32(CoreIdType core_id, AthrillAddrType addr, uint32 data);
+extern Std_ReturnType mpu_put_data32_for(struct MpuAddressMap *map, CoreIdType core_id, AthrillAddrType addr, uint32 data);
 
 extern Std_ReturnType mpu_get_pointer(CoreIdType core_id, AthrillAddrType addr, uint8 **data);
 extern Std_ReturnType mpu_get_memory_window(CoreIdType core_id, AthrillAddrType addr,

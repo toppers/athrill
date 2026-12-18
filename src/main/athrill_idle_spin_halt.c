@@ -12,26 +12,22 @@
 #define SPIN_HALT_CONFIG "DEVICE_CONFIG_SPIN_HALT"
 #define ARM_SPIN_HALT_CONFIG "DEVICE_CONFIG_ARM_SPIN_HALT"
 
-static const AthrillIdleSpinHaltTargetOps *target_ops;
-static AthrillAddrType idle_pc;
-static std_bool spin_halt;
-
 void athrill_idle_spin_halt_register_target(const AthrillIdleSpinHaltTargetOps *ops)
 {
-	target_ops = ops;
+	virtual_cpu.halt.ops = ops;
 }
 
-static std_bool target_has_idle_halt(void)
+static std_bool target_has_idle_halt(const AthrillIdleSpinHaltState *state)
 {
-	return (target_ops != NULL) && (target_ops->halt_ready != NULL);
+	return (state->ops != NULL) && (state->ops->halt_ready != NULL);
 }
 
-static std_bool target_has_spin_halt(void)
+static std_bool target_has_spin_halt(const AthrillIdleSpinHaltState *state)
 {
-	return target_has_idle_halt() && (target_ops->is_branch_to_self != NULL);
+	return target_has_idle_halt(state) && (state->ops->is_branch_to_self != NULL);
 }
 
-static void read_idle_function(void)
+static void read_idle_function(AthrillIdleSpinHaltState *state)
 {
 	char *name = NULL;
 	AthrillAddrType address;
@@ -40,9 +36,9 @@ static void read_idle_function(void)
 	std_bool configured;
 
 	configured = cpuemu_get_devcfg_string(IDLE_FUNCTION_CONFIG, &name) == STD_E_OK;
-	if (!configured && (target_ops != NULL)) {
+	if (!configured && (state->ops != NULL)) {
 		/* The target's default keeps configurations without the line working as before. */
-		name = (char *)target_ops->default_idle_function;
+		name = (char *)state->ops->default_idle_function;
 	}
 	if ((name == NULL) || (strcmp(name, "none") == 0)) {
 		return;
@@ -52,7 +48,7 @@ static void read_idle_function(void)
 		fprintf(stderr, "INFO: no clock skip: the idle function is not used\n");
 		return;
 	}
-	if (!target_has_idle_halt()) {
+	if (!target_has_idle_halt(state)) {
 		fprintf(stderr, "WARNING: %s is set, but this target does not provide idle-function halt\n",
 			IDLE_FUNCTION_CONFIG);
 		return;
@@ -67,24 +63,24 @@ static void read_idle_function(void)
 		return;
 	}
 	/* All supported instruction sets require bit zero of an instruction PC to be clear. */
-	idle_pc = address & ~(AthrillAddrType)1U;
-	fprintf(stderr, "INFO: idle function at 0x%" ATHRILL_ADDR_HEX_PADDED_FORMAT "\n", idle_pc);
+	state->idle_pc = address & ~(AthrillAddrType)1U;
+	fprintf(stderr, "INFO: idle function at 0x%" ATHRILL_ADDR_HEX_PADDED_FORMAT "\n", state->idle_pc);
 }
 
-static void read_spin_halt(void)
+static void read_spin_halt(AthrillIdleSpinHaltState *state)
 {
 	uint32 enabled = 0U;
 
 	if (cpuemu_get_devcfg_value(SPIN_HALT_CONFIG, &enabled) != STD_E_OK) {
 		(void)cpuemu_get_devcfg_value(ARM_SPIN_HALT_CONFIG, &enabled);
 	}
-	spin_halt = enabled != 0U;
-	if (!spin_halt) {
+	state->spin_halt = enabled != 0U;
+	if (!state->spin_halt) {
 		return;
 	}
-	if (!target_has_spin_halt()) {
+	if (!target_has_spin_halt(state)) {
 		fprintf(stderr, "WARNING: branch-to-self halt is set, but this target does not provide spin-halt\n");
-		spin_halt = FALSE;
+		state->spin_halt = FALSE;
 		return;
 	}
 	fprintf(stderr, "INFO: a branch to itself halts the core as WFI\n");
@@ -92,62 +88,69 @@ static void read_spin_halt(void)
 
 void athrill_idle_spin_halt_init(void)
 {
-	const char *name = (target_ops != NULL) && (target_ops->name != NULL)
-		? target_ops->name : "unregistered";
+	AthrillIdleSpinHaltState *state = &virtual_cpu.halt;
+	const char *name = (state->ops != NULL) && (state->ops->name != NULL)
+		? state->ops->name : "unregistered";
 
-	idle_pc = 0U;
-	spin_halt = FALSE;
+	state->idle_pc = 0U;
+	state->spin_halt = FALSE;
 	fprintf(stderr, "INFO: %s halt capabilities: idle-function=%s spin-halt=%s\n",
 		name,
-		target_has_idle_halt() ? "yes" : "no",
-		target_has_spin_halt() ? "yes" : "no");
-	read_idle_function();
-	read_spin_halt();
+		target_has_idle_halt(state) ? "yes" : "no",
+		target_has_spin_halt(state) ? "yes" : "no");
+	read_idle_function(state);
+	read_spin_halt(state);
 }
 
 std_bool athrill_idle_spin_halt_spin_enabled(void)
 {
-	return spin_halt;
+	return virtual_cpu.halt.spin_halt;
 }
 
 AthrillAddrType athrill_idle_spin_halt_idle_pc(void)
 {
-	if (!target_has_idle_halt()) {
-		return 0U;
-	}
-	return idle_pc;
+	const AthrillIdleSpinHaltState *state = &virtual_cpu.halt;
+
+	return target_has_idle_halt(state) ? state->idle_pc : 0U;
+}
+
+static std_bool idle_ready(CpuType *cpu, CoreIdType core_id)
+{
+	const AthrillIdleSpinHaltState *state = &cpu->halt;
+	const TargetCoreType *core = &cpu->cores[core_id].core;
+
+	return (state->idle_pc != 0U) && (cpu_get_pc(core) == state->idle_pc)
+		&& target_has_idle_halt(state) && state->ops->halt_ready(core_id);
 }
 
 std_bool athrill_idle_spin_halt_idle_ready(CoreIdType core_id)
 {
-	TargetCoreType *core;
-
-	if ((idle_pc == 0U) || !target_has_idle_halt()) {
-		return FALSE;
-	}
-	core = &virtual_cpu.cores[core_id].core;
-	return (cpu_get_pc(core) == idle_pc) && target_ops->halt_ready(core_id);
+	return idle_ready(&virtual_cpu, core_id);
 }
 
 std_bool athrill_idle_spin_halt_before_execute(CoreIdType core_id)
 {
-	if (!athrill_idle_spin_halt_idle_ready(core_id)) {
+	CpuType *cpu = &virtual_cpu;
+
+	if (!idle_ready(cpu, core_id)) {
 		return FALSE;
 	}
-	virtual_cpu.cores[core_id].core.is_halt = TRUE;
+	cpu->cores[core_id].core.is_halt = TRUE;
 	return TRUE;
+}
+
+std_bool athrill_idle_spin_halt_can_spin(const AthrillIdleSpinHaltState *state, CoreIdType id, AthrillAddrType pc)
+{
+	return state->ops->halt_ready(id) && state->ops->is_branch_to_self(id, pc);
 }
 
 void athrill_idle_spin_halt_after_execute(CoreIdType core_id, AthrillAddrType pc)
 {
-	TargetCoreType *core;
+	CpuType *cpu = &virtual_cpu;
+	TargetCoreType *core = &cpu->cores[core_id].core;
 
-	if (!spin_halt) {
-		return;
-	}
-	core = &virtual_cpu.cores[core_id].core;
-	if ((cpu_get_pc(core) == pc) && target_ops->halt_ready(core_id)
-		&& target_ops->is_branch_to_self(core_id, pc)) {
+	if (cpu->halt.spin_halt && (cpu_get_pc(core) == pc)
+		&& athrill_idle_spin_halt_can_spin(&cpu->halt, core_id, pc)) {
 		core->is_halt = TRUE;
 	}
 }

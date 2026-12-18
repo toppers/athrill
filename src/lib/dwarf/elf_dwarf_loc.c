@@ -1,4 +1,6 @@
 #include "elf_dwarf_loc.h"
+#include "elf_dwarf_loc_state.h"
+#include "athrill_machine_program.h"
 #include "elf_section.h"
 #include "elf_dwarf_info_ops.h"
 #include "cpu.h"
@@ -12,10 +14,9 @@
 #endif
 static ElfDwarfLocEntryType *elf_dwarf_loc_alloc_ElfDwarfLocEntry(uint8 *raw_data, uint32 off);
 
-static ElfPointerArrayType *elf_dwarf_loc_lists;
-
 Std_ReturnType elf_dwarf_loc_load(uint8 *elf_data)
 {
+	ElfDwarfLocState *state = athrill_current_program()->locations;
 	uint8 *section_data;
 	uint32 section_size;
 	Std_ReturnType err;
@@ -29,15 +30,15 @@ Std_ReturnType elf_dwarf_loc_load(uint8 *elf_data)
 		return err;
 	}
 	DBG_PRINTF(("**loc section_size=%u\n", section_size));
-	elf_dwarf_loc_lists = elf_array_alloc();
-	ASSERT(elf_dwarf_loc_lists != NULL);
+	state->entries = elf_array_alloc();
+	ASSERT(state->entries != NULL);
 
 	prev_entry = NULL;
 	while (current_size < section_size) {
 		DBG_PRINTF(("**loc current_size=0x%x******\n", current_size));
 
 		entry = elf_dwarf_loc_alloc_ElfDwarfLocEntry(&section_data[off], off);
-		elf_array_add_entry(elf_dwarf_loc_lists, entry);
+		elf_array_add_entry(state->entries, entry);
 		if (prev_entry != NULL) {
 			if ((prev_entry->relativeAddress0 == 0) && (prev_entry->relativeAddress1 == 0)) {
 				prev_entry->next = NULL;
@@ -89,12 +90,12 @@ static ElfDwarfLocEntryType *elf_dwarf_loc_alloc_ElfDwarfLocEntry(uint8 *raw_dat
 
 	return obj;
 }
-static ElfDwarfLocEntryType *search_location_entry(uint32 off)
+static ElfDwarfLocEntryType *search_location_entry(const ElfDwarfLocState *state, uint32 off)
 {
 	int i;
 
-	for (i = 0; elf_dwarf_loc_lists->current_array_size; i++) {
-		ElfDwarfLocEntryType *entry = (ElfDwarfLocEntryType*)(elf_dwarf_loc_lists->data[i]);
+	for (i = 0; state->entries->current_array_size; i++) {
+		ElfDwarfLocEntryType *entry = (ElfDwarfLocEntryType*)(state->entries->data[i]);
 		if (entry->entryOffset == off) {
 			return entry;
 		}
@@ -103,7 +104,7 @@ static ElfDwarfLocEntryType *search_location_entry(uint32 off)
 
 }
 
-static void elf_dwarf_loc_compile_fbreg(DwarfDataSubprogramType *subprogram, DwarfLocalVariableType *localVariable, uint32 pc, uint32 funcaddr, uint32 *vaddr)
+static void elf_dwarf_loc_compile_fbreg(const ElfDwarfLocState *state, DwarfDataSubprogramType *subprogram, DwarfLocalVariableType *localVariable, uint32 pc, uint32 funcaddr, uint32 *vaddr)
 {
 	uint32 size;
 	ElfDwarfLocEntryType *loc;
@@ -113,7 +114,7 @@ static void elf_dwarf_loc_compile_fbreg(DwarfDataSubprogramType *subprogram, Dwa
 	int regData;
 	uint32 off = funcaddr;
 
-	loc = search_location_entry(subprogram->frame_loc_offset);
+	loc = search_location_entry(state, subprogram->frame_loc_offset);
 	ASSERT(loc != NULL);
 
 	value1 = elf_dwarf_decode_sleb128(&localVariable->DW_AT_location->encoded.op.ops[1], &size);
@@ -156,6 +157,7 @@ static void elf_dwarf_loc_compile_fbreg(DwarfDataSubprogramType *subprogram, Dwa
 
 bool printLocalValueV850(DwarfDataSubprogramType *subprogram, DwarfLocalVariableType *localVariable, uint32 pc, uint32 funcaddr, uint32 *vaddr)
 {
+	const ElfDwarfLocState *state = athrill_current_program()->locations;
 	if (localVariable->DW_AT_location == NULL) {
 		printf("Not Supported: DW_AT_location symbol=%s\n", localVariable->name);
 		return FALSE;
@@ -164,7 +166,7 @@ bool printLocalValueV850(DwarfDataSubprogramType *subprogram, DwarfLocalVariable
 	case DW_FORM_block1:
 		switch (localVariable->DW_AT_location->encoded.op.ops[0]) {
 		case DW_OP_fbreg:
-			elf_dwarf_loc_compile_fbreg(subprogram, localVariable, pc, funcaddr, vaddr);
+			elf_dwarf_loc_compile_fbreg(state, subprogram, localVariable, pc, funcaddr, vaddr);
 			break;
 		default:
 			printf("not supported ops[0]=0x%x\n", localVariable->DW_AT_location->encoded.op.ops[0]);

@@ -1,7 +1,8 @@
+#include "athrill_machine_program.h"
 #include "elf_dwarf_variable_type.h"
 #include "assert.h"
 
-void elf_dwarf_build_variable_type(ElfDwarfDieType *die)
+void elf_dwarf_build_variable_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	int i;
 	uint32 size;
@@ -26,7 +27,7 @@ void elf_dwarf_build_variable_type(ElfDwarfDieType *die)
 			break;
 		case DW_AT_type:
 			offset = elf_dwarf_info_get_value(abbrev->attribute_form->data[i], attr, &size);
-			 err = dwarf_get_real_type_offset(offset, &obj->ref_debug_info_offset);
+			 err = dwarf_get_real_type_offset_from(state, offset, &obj->ref_debug_info_offset);
 			 if (err == STD_E_OK) {
 				 obj->is_valid_ref_debug_info_offset = TRUE;
 			 }
@@ -47,21 +48,26 @@ void elf_dwarf_build_variable_type(ElfDwarfDieType *die)
 		case DW_AT_unknown_0x2137:
 			break;
 		default:
-			dwarf_skip_unknown_attribute("variable", die->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "variable", die->offset, attr_type);
 			break;
 		}
 	}
 	obj->info.die = die;
 	//printf("variable=%s ref_offset=0x%x\n", obj->info.typename, obj->ref_debug_info_offset);
 
-	dwarf_register_data_type(&obj->info);
+	dwarf_register_data_type_from(state, &obj->info);
 
 	return;
 }
-void elf_dwarf_resolve_variable_type(void)
+
+void elf_dwarf_build_variable_type(ElfDwarfDieType *die)
+{
+	elf_dwarf_build_variable_type_from(athrill_current_program()->types, die);
+}
+void elf_dwarf_resolve_variable_type_from(DwarfDataTypeState *state)
 {
 	int i;
-	ElfPointerArrayType	*my_types = dwarf_get_data_types(DATA_TYPE_VARIABLE);
+	ElfPointerArrayType	*my_types = dwarf_get_data_types_from(state, DATA_TYPE_VARIABLE);
 	DwarfDataVariableType *obj;
 	if (my_types == NULL) {
 		return;
@@ -74,7 +80,7 @@ void elf_dwarf_resolve_variable_type(void)
 		if (obj->is_valid_ref_debug_info_offset == FALSE) {
 			continue;
 		}
-		obj->ref = elf_dwarf_get_data_type(obj->ref_debug_info_offset);
+		obj->ref = elf_dwarf_get_data_type_from(state, obj->ref_debug_info_offset);
 		//printf("variable =%s type=0x%x ref_off=0x%x\n", obj->info.typename, obj->ref_debug_info_offset, obj->ref->die->offset);
 		if (obj->ref == NULL) {
 			//printf("Not supported:unknown typeref(%s) debug_offset=0x%x\n", obj->info.typename, obj->ref_debug_info_offset);
@@ -86,4 +92,9 @@ void elf_dwarf_resolve_variable_type(void)
 	}
 
 	return;
+}
+
+void elf_dwarf_resolve_variable_type(void)
+{
+	elf_dwarf_resolve_variable_type_from(athrill_current_program()->types);
 }

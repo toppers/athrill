@@ -7,4 +7,8 @@
 extern void elf_dwarf_build_array_type(ElfDwarfDieType *die);
 extern void elf_dwarf_resolve_array_type(void);
 
+
+void elf_dwarf_build_array_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die);
+void elf_dwarf_resolve_array_type_from(DwarfDataTypeState *state);
+
 #endif /* _ELF_DWARF_ARRAY_TYPE_H_ */

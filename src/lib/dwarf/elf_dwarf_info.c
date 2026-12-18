@@ -1,4 +1,6 @@
 #include "elf_dwarf_info.h"
+#include "elf_dwarf_info_state.h"
+#include "athrill_machine_program.h"
 #include "elf_dwarf_info_ops.h"
 #include "elf_section.h"
 #include "assert.h"
@@ -9,14 +11,10 @@
 #define DBG_PRINTF_DEFINED
 #define DBG_PRINTF(arg)	printf arg
 static void printCompilationUnitHeader(ElfDwarfCompilationUnitHeaderType *cu);
-static void printAll(void);
+static void printAll(const ElfDwarfInfoState *state);
 #else
 #define DBG_PRINTF(arg)
 #endif
-
-
-static char *debug_str = NULL;
-static ElfPointerArrayType *compilation_unit_headers = NULL;
 
 
 static ElfDwarfAttributeType *elf_dwarf_alloc_empty_ElfDwarfAttribute(void)
@@ -48,20 +46,20 @@ static ElfDwarfDieType *elf_dwarf_alloc_empty_ElfDwarfDie(void)
  * debugger shows: it reads as 0, with one note per form, instead of
  * stopping the run (#96).
  */
-static void elf_dwarf_info_note_unsupported_form(DwFormType form)
+static void elf_dwarf_info_note_unsupported_form(ElfDwarfInfoState *state, DwFormType form)
 {
-	static uint8 noted[256 / 8];
 	uint32 f = ((uint32)form) & 0xFFU;
 
-	if ((noted[f / 8U] & (uint8)(1U << (f % 8U))) != 0U) {
+	if ((state->noted_forms[f / 8U] & (uint8)(1U << (f % 8U))) != 0U) {
 		return;
 	}
-	noted[f / 8U] |= (uint8)(1U << (f % 8U));
+	state->noted_forms[f / 8U] |= (uint8)(1U << (f % 8U));
 	printf("WARNING: DWARF: value of form 0x%x not computed (read as 0)\n", (uint32)form);
 }
 
 uint32 elf_dwarf_info_get_value(DwFormType form, ElfDwarfAttributeType *obj, uint32 *size)
 {
+	const MachineProgram *program = athrill_current_program();
 	uint32 value = -1;
 	*size = 0;
 	switch (form) {
@@ -108,25 +106,24 @@ uint32 elf_dwarf_info_get_value(DwFormType form, ElfDwarfAttributeType *obj, uin
 		//printf("block1:len=%u op[0]=%x, op[1]=%x\n", obj->encoded.op.len,
 		//		obj->encoded.op.ops[0], obj->encoded.op.ops[1]);
 		if ((obj->encoded.op.len > 0) && (obj->encoded.op.ops[0] == DW_OP_plus_uconst)) {
-			elf_dwarf_info_ops_push(0);
-			elf_dwarf_info_ops_DW_OP(obj->encoded.op.ops[0], &obj->encoded.op.ops[1]);
-			value = elf_dwarf_info_ops_pop();
+			value = elf_dwarf_info_ops_eval_uconst(program->ops, &obj->encoded.op.ops[1]);
 		}
 		else {
 			/* e.g. a run-time array bound (DW_OP_fbreg ...): no constant value */
-			elf_dwarf_info_note_unsupported_form(form);
+			elf_dwarf_info_note_unsupported_form(program->info, form);
 			value = 0;
 		}
 		break;
 	default:
-		elf_dwarf_info_note_unsupported_form(form);
+		elf_dwarf_info_note_unsupported_form(program->info, form);
 		value = 0;
 		break;
 	}
 	return value;
 }
 
-static ElfDwarfAttributeType *elf_dwarf_info_parse_attr(ElfDwarfCompilationUnitHeaderType *cu, ElfDwarfDieType *die, uint8 *addr, DwFormType form, uint32 *size)
+static ElfDwarfAttributeType *elf_dwarf_info_parse_attr(const ElfDwarfInfoState *state,
+	ElfDwarfCompilationUnitHeaderType *cu, ElfDwarfDieType *die, uint8 *addr, DwFormType form, uint32 *size)
 {
 	ElfDwarfAttributeType *obj = NULL;
 
@@ -208,7 +205,7 @@ static ElfDwarfAttributeType *elf_dwarf_info_parse_attr(ElfDwarfCompilationUnitH
 	{
 		uint32 off = elf_get_data32(addr, 0);
 		obj = elf_dwarf_alloc_empty_ElfDwarfAttribute();
-		obj->encoded.string = &debug_str[off];
+		obj->encoded.string = &state->debug_strings[off];
 		obj->typename = "DW_FORM_strp";
 		*size = 4;
 	}
@@ -284,11 +281,14 @@ static ElfDwarfAttributeType *elf_dwarf_info_parse_attr(ElfDwarfCompilationUnitH
 
 ElfPointerArrayType *elf_dwarf_info_get(void)
 {
-	return compilation_unit_headers;
+	return athrill_current_program()->info->units;
 }
 
 Std_ReturnType elf_dwarf_info_load(uint8 *elf_data)
 {
+	const MachineProgram *program = athrill_current_program();
+	ElfDwarfInfoState *state = program->info;
+	const struct ElfDwarfAbbrevState *abbrev = program->abbrev;
 	uint8 *section_data;
 	Std_ReturnType err;
 	uint32 section_size;
@@ -306,11 +306,11 @@ Std_ReturnType elf_dwarf_info_load(uint8 *elf_data)
 	uint32 level;
 	ElfDwarfDieType *parent = NULL;
 
-	elf_dwarf_info_ops_init();
+	elf_dwarf_info_ops_init_stack(program->ops);
 
-	compilation_unit_headers = elf_array_alloc();
+	state->units = elf_array_alloc();
 
-	err = elf_section_get(elf_data, SECTION_DWARF_STR_NAME, (uint8**)&debug_str, &section_size);
+	err = elf_section_get(elf_data, SECTION_DWARF_STR_NAME, (uint8**)&state->debug_strings, &section_size);
 	if (err != STD_E_OK) {
 		return err;
 	}
@@ -333,7 +333,7 @@ Std_ReturnType elf_dwarf_info_load(uint8 *elf_data)
 		cu->abbrev_offset = elf_get_data32(&section_data[current_size], 6);
 		cu->pointer_size = elf_get_data8(&section_data[current_size], 10);
 
-		top = elf_dwarf_abbrev_get(cu->abbrev_offset);
+		top = elf_dwarf_abbrev_find(abbrev, cu->abbrev_offset);
 		ASSERT(top != NULL);
 		level = 0;
 		parent = NULL;
@@ -350,7 +350,7 @@ Std_ReturnType elf_dwarf_info_load(uint8 *elf_data)
 				}
 				continue;
 			}
-			entry = elf_dwarf_abbrev_get_from_code(top, code);
+			entry = elf_dwarf_abbrev_find_from_code(abbrev, top, code);
 			ASSERT(entry != NULL);
 			die = elf_dwarf_alloc_empty_ElfDwarfDie();
 			die->abbrev_code = code;
@@ -371,7 +371,7 @@ Std_ReturnType elf_dwarf_info_load(uint8 *elf_data)
 			for (i = 0; i < entry->attribute_name->current_array_size; i++) {
 				ElfDwarfAttributeType *obj;
 				addr = &section_data[current_size + entry_size];
-				obj = elf_dwarf_info_parse_attr(cu, die, addr, entry->attribute_form->data[i], &size);
+				obj = elf_dwarf_info_parse_attr(state, cu, die, addr, entry->attribute_form->data[i], &size);
 
 				if (obj != NULL) {
 					obj->type = entry->attribute_form->data[i];
@@ -393,9 +393,9 @@ Std_ReturnType elf_dwarf_info_load(uint8 *elf_data)
 		ASSERT(entry_size == (cu->length + 4));
 		current_size += entry_size;
 
-		elf_array_add_entry(compilation_unit_headers, cu);
+		elf_array_add_entry(state->units, cu);
 	}
-	//printAll();
+	//printAll(state);
 	return STD_E_OK;
 }
 #ifdef DBG_PRINTF_DEFINED
@@ -537,11 +537,11 @@ static void printCompilationUnitHeader(ElfDwarfCompilationUnitHeaderType *cu)
 	return;
 }
 
-static void printAll(void)
+static void printAll(const ElfDwarfInfoState *state)
 {
 	int i;
-	for (i = 0; i < compilation_unit_headers->current_array_size; i++) {
-		printCompilationUnitHeader(compilation_unit_headers->data[i]);
+	for (i = 0; i < state->units->current_array_size; i++) {
+		printCompilationUnitHeader(state->units->data[i]);
 	}
 }
 #endif

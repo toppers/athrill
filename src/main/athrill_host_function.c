@@ -1,4 +1,5 @@
-#include "athrill_host_function_internal.h"
+#include "athrill_host_function_state.h"
+#include "athrill_machine_program.h"
 
 #include "cpuemu_ops.h"
 #include "mpu_ops.h"
@@ -11,17 +12,6 @@
 
 #define HOST_FUNCTION_CONFIG "DEVICE_CONFIG_HOST_FUNCTION"
 #define HOST_FUNCTION_LIBRARY_CONFIG "DEVICE_CONFIG_HOST_FUNCTION_LIBRARY"
-#define HOST_FUNCTION_MAX 64U
-
-typedef struct {
-	const char *guest_name;
-	const char *host_name;
-	AthrillAddrType address;
-	AthrillHostFunction function;
-	uint64 handled;
-	uint64 refused;
-} HostFunctionEntry;
-
 typedef struct {
 	CoreIdType core_id;
 	std_bool failed;
@@ -29,10 +19,8 @@ typedef struct {
 	uint64 result;
 } HostCallContext;
 
+// The target registers one set of operations for all its cores.
 static const AthrillHostFunctionTargetOps *target_ops;
-static AthrillSharedLibraryHandle host_library;
-static HostFunctionEntry host_functions[HOST_FUNCTION_MAX];
-static uint32 host_function_count;
 
 void athrill_host_function_register_target(const AthrillHostFunctionTargetOps *ops)
 {
@@ -130,13 +118,14 @@ static Std_ReturnType host_call_write(AthrillHostCall *call, uint64 address,
 
 static void print_host_function_counts(void)
 {
+	const HostFunctionState *state = athrill_current_program()->host_functions;
 	uint32 i;
 
-	for (i = 0U; i < host_function_count; i++) {
+	for (i = 0U; i < state->count; i++) {
 		fprintf(stderr, "HOST_FUNCTION_CALLS %s handled=%llu refused=%llu\n",
-			host_functions[i].guest_name,
-			(unsigned long long)host_functions[i].handled,
-			(unsigned long long)host_functions[i].refused);
+			state->entries[i].guest_name,
+			(unsigned long long)state->entries[i].handled,
+			(unsigned long long)state->entries[i].refused);
 	}
 }
 
@@ -153,6 +142,9 @@ static Std_ReturnType validate_target(void)
 
 Std_ReturnType athrill_host_function_init(void)
 {
+	const MachineProgram *program = athrill_current_program();
+	HostFunctionState *state = program->host_functions;
+	SymbolState *symbols = program->symbols;
 	char *library_path = NULL;
 	char *guest_name;
 	char *host_name;
@@ -177,9 +169,9 @@ Std_ReturnType athrill_host_function_init(void)
 	if (validate_target() != STD_E_OK) {
 		return STD_E_INVALID;
 	}
-	host_library = athrill_shared_library_open(library_path,
+	state->library = athrill_shared_library_open(library_path,
 		error_message, sizeof(error_message));
-	if (host_library == NULL) {
+	if (state->library == NULL) {
 		fprintf(stderr, "ERROR: cannot load host-function library %s: %s\n",
 			library_path, error_message);
 		return STD_E_NOENT;
@@ -190,33 +182,33 @@ Std_ReturnType athrill_host_function_init(void)
 			&guest_name, &host_name) != STD_E_OK) {
 			break;
 		}
-		if (symbol_get_func(guest_name, (uint32)strlen(guest_name), &address, &size) < 0) {
+		if (symbol_get_func_from(symbols, guest_name, (uint32)strlen(guest_name), &address, &size) < 0) {
 			fprintf(stderr, "ERROR: firmware function symbol not found: %s\n", guest_name);
 			return STD_E_NOENT;
 		}
 		address = target_ops->canonical_address(address);
 		for (uint32 j = 0U; j < i; j++) {
-			if (host_functions[j].address == address) {
+			if (state->entries[j].address == address) {
 				fprintf(stderr, "ERROR: duplicate host-function address 0x%" ATHRILL_ADDR_HEX_FORMAT
-					" (%s and %s)\n", address, host_functions[j].guest_name, guest_name);
+					" (%s and %s)\n", address, state->entries[j].guest_name, guest_name);
 				return STD_E_INVALID;
 			}
 		}
-		symbol.object = athrill_shared_library_symbol(host_library, host_name,
+		symbol.object = athrill_shared_library_symbol(state->library, host_name,
 			error_message, sizeof(error_message));
 		if (symbol.object == NULL) {
 			fprintf(stderr, "ERROR: host function not found: %s: %s\n", host_name, error_message);
 			return STD_E_NOENT;
 		}
-		host_functions[i].guest_name = guest_name;
-		host_functions[i].host_name = host_name;
-		host_functions[i].address = address;
-		host_functions[i].function = symbol.function;
-		host_function_count++;
+		state->entries[i].guest_name = guest_name;
+		state->entries[i].host_name = host_name;
+		state->entries[i].address = address;
+		state->entries[i].function = symbol.function;
+		state->count++;
 		printf("HOST FUNCTION %s at 0x%" ATHRILL_ADDR_HEX_FORMAT " -> %s\n",
 			guest_name, address, host_name);
 	}
-	if (host_function_count == 0U) {
+	if (state->count == 0U) {
 		fprintf(stderr, "ERROR: %s is set but no %s entries were found\n",
 			HOST_FUNCTION_LIBRARY_CONFIG, HOST_FUNCTION_CONFIG);
 		return STD_E_INVALID;
@@ -232,33 +224,38 @@ Std_ReturnType athrill_host_function_init(void)
 	return STD_E_OK;
 }
 
-int athrill_host_function_find(AthrillAddrType address)
+int athrill_host_function_find_from(const HostFunctionState *state, AthrillAddrType address)
 {
 	uint32 i;
 
-	if ((host_function_count == 0U) || (target_ops == NULL)) {
+	if ((state->count == 0U) || (target_ops == NULL)) {
 		return -1;
 	}
 	address = target_ops->canonical_address(address);
-	for (i = 0U; i < host_function_count; i++) {
-		if (host_functions[i].address == address) {
+	for (i = 0U; i < state->count; i++) {
+		if (state->entries[i].address == address) {
 			return (int)i;
 		}
 	}
 	return -1;
 }
 
-std_bool athrill_host_function_invoke(CoreIdType core_id, int function_id)
+int athrill_host_function_find(AthrillAddrType address)
+{
+	return athrill_host_function_find_from(athrill_current_program()->host_functions, address);
+}
+
+std_bool athrill_host_function_invoke_from(HostFunctionState *state, CoreIdType core_id, int function_id)
 {
 	HostCallContext context;
 	AthrillHostCall call;
 	std_bool handled;
 	HostFunctionEntry *entry;
 
-	if ((function_id < 0) || ((uint32)function_id >= host_function_count)) {
+	if ((function_id < 0) || ((uint32)function_id >= state->count)) {
 		return FALSE;
 	}
-	entry = &host_functions[function_id];
+	entry = &state->entries[function_id];
 	memset(&context, 0, sizeof(context));
 	context.core_id = core_id;
 	call.arg = host_call_arg;
@@ -277,4 +274,9 @@ std_bool athrill_host_function_invoke(CoreIdType core_id, int function_id)
 	target_ops->return_from_call(core_id);
 	entry->handled++;
 	return TRUE;
+}
+
+std_bool athrill_host_function_invoke(CoreIdType core_id, int function_id)
+{
+	return athrill_host_function_invoke_from(athrill_current_program()->host_functions, core_id, function_id);
 }

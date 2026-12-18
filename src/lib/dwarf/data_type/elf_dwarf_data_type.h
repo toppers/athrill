@@ -5,19 +5,9 @@
 #include "elf_dwarf_util.h"
 #include "elf_dwarf_info.h"
 
-typedef enum {
-	DATA_TYPE_BASE = 0,
-	DATA_TYPE_STRUCT,
-	DATA_TYPE_UNION,
-	DATA_TYPE_ARRAY,
-	DATA_TYPE_POINTER,
-	DATA_TYPE_TYPEDEF,
-	DATA_TYPE_ENUM,
-	DATA_TYPE_VARIABLE,
-	DATA_TYPE_SUBPROGRAM,
-	DATA_TYPE_CLASS,
-	DATA_TYPE_NUM,
-} DwarfDataEnumType;
+typedef struct DwarfDataTypeState DwarfDataTypeState;
+
+#include "elf_dwarf_data_enum.h"
 
 extern void *dwarf_alloc_data_type(DwarfDataEnumType type);
 extern void *dwarf_search_data_type(DwarfDataEnumType type, char *dirname, char *filename, char *typename);
@@ -156,5 +146,13 @@ extern DwarfLocalVariableType *elf_dwarf_search_local_variable(DwarfDataSubprogr
 extern ElfDwarfDieType *dwarf_get_die(uint32 offset);
 
 extern char *elf_dwarf_get_class_method_linkagename(char *classname, char *methodname);
+
+
+ElfPointerArrayType	*dwarf_get_data_types_from(DwarfDataTypeState *state, DwarfDataEnumType type);
+ElfDwarfDieType *dwarf_get_die_from(DwarfDataTypeState *state, uint32 offset);
+void dwarf_skip_unknown_attribute_from(DwarfDataTypeState *state, const char *builder, uint32 die_offset, DwAtType attr_type);
+Std_ReturnType dwarf_get_real_type_offset_from(DwarfDataTypeState *state, uint32 offset, uint32 *retp);
+DwarfDataType *elf_dwarf_get_data_type_from(DwarfDataTypeState *state, uint32 debug_info_offset);
+void dwarf_register_data_type_from(DwarfDataTypeState *state, DwarfDataType *entry);
 
 #endif /* _ELF_DWARF_DATA_TYPE_H_ */

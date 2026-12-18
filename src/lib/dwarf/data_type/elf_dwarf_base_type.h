@@ -6,4 +6,7 @@
 
 extern void elf_dwarf_build_base_type(ElfDwarfDieType *die);
 
+
+void elf_dwarf_build_base_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die);
+
 #endif /* _ELF_DWARF_BASE_TYPE_H_ */
