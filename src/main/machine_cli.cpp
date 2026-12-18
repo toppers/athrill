@@ -15,6 +15,7 @@ bool has_machine_groups(int argc, const char *argv[])
 
 #if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && defined(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
 #include "machine/athrill_machine.h"
+#include "console_server.h"
 
 #include <atomic>
 #include <chrono>
@@ -24,6 +25,7 @@ bool has_machine_groups(int argc, const char *argv[])
 #include <system_error>
 #include <thread>
 #include <vector>
+#include <utility>
 
 extern "C" {
 #include "target/target_os_api.h"
@@ -77,6 +79,7 @@ struct Group {
 	std::unique_ptr<FILE, FileCloser> log;
 	AthrillMachine::Handle machine;
 	int status = 0;
+	ConsoleMode console_mode = CONSOLE_DEFAULT;
 };
 
 bool open_output(std::unique_ptr<FILE, FileCloser> &stream, const char *path)
@@ -92,13 +95,14 @@ bool open_output(std::unique_ptr<FILE, FileCloser> &stream, const char *path)
 	return true;
 }
 
-int create_groups(int argc, const char *argv[], std::vector<Group> &groups)
+int create_groups(int argc, const char *argv[], int first, unsigned port, std::vector<Group> &groups)
 {
-	if (std::strcmp(argv[1], "--machine") != 0) {
+	if (std::strcmp(argv[first], "--machine") != 0) {
 		std::fputs("ERROR: machine options must follow --machine\n", stderr);
 		return 1;
 	}
-	for (int start = 1; start < argc;) {
+	bool keyboard_claimed = false;
+	for (int start = first; start < argc;) {
 		int end = start + 1;
 		while (end < argc && std::strcmp(argv[end], "--machine") != 0) {
 			end++;
@@ -107,20 +111,43 @@ int create_groups(int argc, const char *argv[], std::vector<Group> &groups)
 		Group &group = groups.emplace_back();
 		const char *console = nullptr;
 		const char *log = nullptr;
-		if (!parse_machine_args(end - start, argv + start, group.options.get(), &console, &log, static_cast<unsigned>(index))
-			|| !open_output(group.console, console) || !open_output(group.log, log)) {
+		if (!parse_machine_args(end - start, argv + start, group.options.get(), &group.console_mode, &console, &log, static_cast<unsigned>(index))) {
+			std::fprintf(stderr, "ERROR: machine group %zu: invalid options\n", index);
+			return 1;
+		}
+		if (group.console_mode == CONSOLE_TCP && port == 0) {
+			std::fprintf(stderr, "ERROR: machine group %zu: --console tcp requires --console-port\n", index);
+			return 1;
+		}
+		if (group.console_mode == CONSOLE_STDIO) {
+			if (keyboard_claimed) {
+				std::fprintf(stderr, "ERROR: machine group %zu: only one machine may use the keyboard (--console stdio)\n", index);
+				return 1;
+			}
+			keyboard_claimed = true;
+		}
+		if (!open_output(group.console, console) || !open_output(group.log, log)) {
 			std::fprintf(stderr, "ERROR: machine group %zu: invalid options or output files\n", index);
 			return 1;
 		}
+		start = end;
+	}
+	for (size_t index = 0; index < groups.size(); index++) {
+		auto &group = groups[index];
 		MachineError error;
 		group.machine = AthrillMachine::create(*group.options, error);
 		if (!group.machine) {
 			std::fprintf(stderr, "ERROR: machine group %zu: creation failed\n", index);
 			return error.exit_status;
 		}
-		group.machine->set_output(group.console ? group.console.get() : stdout,
-			group.log ? group.log.get() : stderr);
-		start = end;
+		group.machine->set_output(stdout, group.log.get());
+		group.machine->set_console_log(group.console.get());
+		group.machine->clock.console_stdio = group.console_mode == CONSOLE_STDIO;
+#if !defined(_WIN32)
+		if (port != 0) {
+			group.machine->enable_console_endpoint(group.console_mode != CONSOLE_STDIO);
+		}
+#endif
 		if (interrupted.load(std::memory_order_relaxed)) {
 			return 0;
 		}
@@ -198,11 +225,58 @@ int run_machine_groups(int argc, const char *argv[])
 		return 1;
 	}
 	winsock_init();
+	unsigned port = 0;
+	int first = 1;
+	while (first < argc && (std::strcmp(argv[first], "--console-port") == 0
+		|| std::strncmp(argv[first], "--console-port=", 15) == 0)) {
+#ifdef _WIN32
+		std::fputs("ERROR: --console-port requires POSIX\n", stderr);
+		return 1;
+#else
+		if (port != 0) {
+			std::fputs("ERROR: --console-port may be specified only once\n", stderr);
+			return 1;
+		}
+		const char *value = argv[first] + 14;
+		first++;
+		if (*value == '=') {
+			value++;
+		}
+		else {
+			value = first < argc ? argv[first++] : "";
+		}
+		while (*value >= '0' && *value <= '9' && port <= 65535) {
+			port = port * 10 + static_cast<unsigned>(*value - '0');
+			value++;
+		}
+		if (*value != '\0' || port == 0 || port > 65535) {
+			std::fputs("ERROR: --console-port must be in the range 1-65535\n", stderr);
+			return 1;
+		}
+#endif
+	}
+	if (first == argc) {
+		std::fputs("ERROR: --console-port requires --machine\n", stderr);
+		return 1;
+	}
 	std::vector<Group> groups;
-	int status = create_groups(argc, argv, groups);
+	int status = create_groups(argc, argv, first, port, groups);
 	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
 		return status;
 	}
+#if !defined(_WIN32)
+	if (port != 0) {
+		std::vector<ConsoleEndpoint *> endpoints;
+		for (auto &group : groups) {
+			endpoints.push_back(group.machine->console_endpoint());
+		}
+		ConsoleServer server(std::move(endpoints));
+		if (!server.start(port)) {
+			return 1;
+		}
+		return execute_groups(groups);
+	}
+#endif
 	return execute_groups(groups);
 }
 #else

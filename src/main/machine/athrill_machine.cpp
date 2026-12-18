@@ -153,9 +153,29 @@ FILE *AthrillMachine::console_stream(uint32 channel) const
 	return console != nullptr ? console : (channel == 0U ? stdout : stderr);
 }
 
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+void AthrillMachine::enable_console_endpoint(bool tcp)
+{
+	endpoint = std::make_unique<ConsoleEndpoint>(clock.console_pending, tcp, diagnostic_stream());
+}
+#endif
+
 int athrill_machine_console_write(void *machine, unsigned int channel, unsigned char data)
 {
-	FILE *stream = static_cast<AthrillMachine *>(machine)->console_stream(channel);
+	auto *endpoint = static_cast<AthrillMachine *>(machine);
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	if (FILE *log = endpoint->console_log_stream()) {
+		fputc(data, log);
+		fflush(log);
+	}
+#endif
+	FILE *stream = endpoint->console_stream(channel);
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+	if (auto *console = endpoint->console_endpoint()) {
+		console->write(data, stream);
+		return 0;
+	}
+#endif
 	fputc(data, stream);
 	fflush(stream);
 	return 0;
@@ -588,6 +608,11 @@ int AthrillMachine::run()
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	if (!is_process()) {
 		target_machine_finish();
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+		if (endpoint) {
+			endpoint->stop();
+		}
+#endif
 		return clock.failed ? 1 : 0;
 	}
 #endif

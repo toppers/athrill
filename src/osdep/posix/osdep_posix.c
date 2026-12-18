@@ -135,6 +135,7 @@ static pthread_mutex_t console_mode_mutex = PTHREAD_MUTEX_INITIALIZER;
 static std_bool console_mode_active;
 static struct termios console_saved_mode;
 static struct sigaction console_saved_sigint;
+static std_bool console_sigint_active;
 
 static void osdep_console_input_sigint(int signum)
 {
@@ -146,7 +147,7 @@ static void osdep_console_input_sigint(int signum)
 	errno = saved_errno;
 }
 
-static std_bool osdep_console_input_set_mode(void)
+static std_bool osdep_console_input_set_mode(std_bool process)
 {
 	struct termios mode;
 	struct sigaction action = { 0 };
@@ -157,10 +158,13 @@ static std_bool osdep_console_input_set_mode(void)
 	if (atexit(osdep_console_input_restore) != 0) {
 		return FALSE;
 	}
-	action.sa_handler = osdep_console_input_sigint;
-	sigemptyset(&action.sa_mask);
-	if (sigaction(SIGINT, &action, &console_saved_sigint) != 0) {
-		return FALSE;
+	if (process) {
+		action.sa_handler = osdep_console_input_sigint;
+		sigemptyset(&action.sa_mask);
+		if (sigaction(SIGINT, &action, &console_saved_sigint) != 0) {
+			return FALSE;
+		}
+		console_sigint_active = TRUE;
 	}
 	mode = console_saved_mode;
 	mode.c_iflag = 0;
@@ -175,18 +179,21 @@ static std_bool osdep_console_input_set_mode(void)
 	mode.c_cc[VDSUSP] = _POSIX_VDISABLE;
 #endif
 	if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) != 0) {
-		(void)sigaction(SIGINT, &console_saved_sigint, NULL);
+		if (console_sigint_active) {
+			(void)sigaction(SIGINT, &console_saved_sigint, NULL);
+			console_sigint_active = FALSE;
+		}
 		return FALSE;
 	}
 	return TRUE;
 }
 
-std_bool osdep_console_input_open(void)
+static std_bool osdep_console_input_open_terminal(std_bool process)
 {
 	pid_t foreground;
 	std_bool active;
 
-	if (!osdep_terminate_thread_started || !isatty(STDIN_FILENO)) {
+	if ((process && !osdep_terminate_thread_started) || !isatty(STDIN_FILENO)) {
 		return FALSE;
 	}
 	/* Reading a controlling terminal from a shell background job would stop it. */
@@ -195,18 +202,37 @@ std_bool osdep_console_input_open(void)
 		return FALSE;
 	}
 	pthread_mutex_lock(&console_mode_mutex);
-	console_mode_active = osdep_console_input_set_mode();
+	console_mode_active = osdep_console_input_set_mode(process);
 	active = console_mode_active;
 	pthread_mutex_unlock(&console_mode_mutex);
 	return active;
 }
 
-uint32 osdep_console_input_read(uint8 *data, uint32 size)
+std_bool osdep_console_input_open(void)
+{
+	return osdep_console_input_open_terminal(TRUE);
+}
+
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE)
+std_bool osdep_console_input_open_group(void)
+{
+	struct stat info;
+	if (fstat(STDIN_FILENO, &info) == 0 && S_ISFIFO(info.st_mode)) {
+		return TRUE;
+	}
+	return osdep_console_input_open_terminal(FALSE);
+}
+#endif
+
+static int osdep_console_input_read_poll(uint8 *data, uint32 size, int timeout)
 {
 	struct pollfd input = { STDIN_FILENO, POLLIN, 0 };
 
 	for (;;) {
-		int ready = poll(&input, 1, -1);
+		int ready = poll(&input, 1, timeout);
+		if (ready == 0) {
+			return -1;
+		}
 		if ((ready < 0) && (errno == EINTR)) {
 			continue;
 		}
@@ -217,9 +243,22 @@ uint32 osdep_console_input_read(uint8 *data, uint32 size)
 		if ((count < 0) && ((errno == EINTR) || (errno == EAGAIN))) {
 			continue;
 		}
-		return (count > 0) ? (uint32)count : 0U;
+		return (count > 0) ? (int)count : 0;
 	}
 }
+
+uint32 osdep_console_input_read(uint8 *data, uint32 size)
+{
+	return (uint32)osdep_console_input_read_poll(data, size, -1);
+}
+
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE)
+int osdep_console_input_read_group(uint8 *data, uint32 size)
+{
+	/* Wake periodically so the owning machine can stop and join the reader. */
+	return osdep_console_input_read_poll(data, size, 50);
+}
+#endif
 
 void osdep_console_input_restore(void)
 {
@@ -239,7 +278,10 @@ void osdep_console_input_restore(void)
 		if (mask_result == 0) {
 			(void)pthread_sigmask(SIG_SETMASK, &saved_signals, NULL);
 		}
-		(void)sigaction(SIGINT, &console_saved_sigint, NULL);
+		if (console_sigint_active) {
+			(void)sigaction(SIGINT, &console_saved_sigint, NULL);
+			console_sigint_active = FALSE;
+		}
 		console_mode_active = FALSE;
 	}
 	pthread_mutex_unlock(&console_mode_mutex);

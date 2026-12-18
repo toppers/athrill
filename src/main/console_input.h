@@ -2,12 +2,38 @@
 #define ATHRILL_CONSOLE_INPUT_H
 
 #include <atomic>
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+#include <thread>
+class ConsoleEndpoint;
+#endif
 #include "std_types.h"
 #include "console_input_buffer.h"
 
-extern std::atomic<bool> console_input_pending;
+class ConsoleInputQueue final {
+public:
+	void start_process();
+	bool pending() const { return input_pending.load(std::memory_order_relaxed); }
+	void drain(ConsoleInputBuffer *buffer, uint64 clock);
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+	void start_group(ConsoleEndpoint *endpoint);
+	uint32 available() const;
+	uint32 enqueue(const uint8 *data, uint32 size);
+	void stop_group();
+#endif
 
-void console_input_start(void);
-void console_input_drain(ConsoleInputBuffer *buffer, uint64 clock);
+private:
+	static constexpr uint32 ring_capacity = 4096U;
+	uint8 input_ring[ring_capacity];
+	std::atomic<uint32> ring_read{0U};
+	std::atomic<uint32> ring_write{0U};
+	std::atomic<bool> input_pending{false};
+	static void *process_reader(void *arg);
+	void read_input(bool process);
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+	std::atomic<bool> stopping{false};
+	std::thread group_reader;
+	void read_group(ConsoleEndpoint *endpoint);
+#endif
+};
 
 #endif /* ATHRILL_CONSOLE_INPUT_H */

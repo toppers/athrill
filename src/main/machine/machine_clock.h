@@ -9,6 +9,7 @@ extern "C" {
 #include "std_device_ops.h"
 #include "console_input_buffer.h"
 }
+#include "console_input.h"
 
 class alignas(128) MachineClock final {
 public:
@@ -30,9 +31,11 @@ public:
 	bool process = true;
 	std::atomic<bool> stop_requested{false};
 	bool failed = false;
+	bool console_stdio = false;
 #endif
 	DeviceClockType device_clock{};
 	ConsoleInputBuffer console_input{};
+	ConsoleInputQueue console_pending;
 	AthrillAddrType entry_addr = 0U;
 	uint32 max_batch_clocks = 0U;
 	uint32 real_time = 0U;

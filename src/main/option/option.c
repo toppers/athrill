@@ -42,7 +42,7 @@ static int cmd_atoi32(char *arg, uint32 *out)
 }
 
 static CmdOptionType *parse_args_impl(int argc, const char* argv[], CmdOptionType *options,
-		const char **console_path, const char **log_path, unsigned group_index)
+		ConsoleMode *console_mode, const char **console_path, const char **log_path, unsigned group_index)
 {
 	  const bool group = console_path != NULL;
 	  FILE *errors = group ? stderr : stdout;
@@ -51,6 +51,7 @@ static CmdOptionType *parse_args_impl(int argc, const char* argv[], CmdOptionTyp
 	  static const ArgumentParserLongOption group_options[] = {
 		  { "console", 1, 262 },
 		  { "log", 1, 263 },
+		  { "console-log", 1, 264 },
 		  { NULL, 0, 0 }
 	  };
 	  static const ArgumentParserLongOption long_options[] = {
@@ -181,6 +182,22 @@ static CmdOptionType *parse_args_impl(int argc, const char* argv[], CmdOptionTyp
 			}
 			break;
 		  case 262:
+			if (strcmp(parser.argument, "tcp") == 0) {
+				*console_mode = CONSOLE_TCP;
+				break;
+			}
+			if (strcmp(parser.argument, "stdio") != 0) {
+				fprintf(errors, "ERROR: machine group %u: --console expects stdio or tcp; use --console-log for a file\n", group_index);
+				return NULL;
+			}
+#ifdef _WIN32
+			fprintf(errors, "ERROR: machine group %u: --console stdio requires POSIX\n", group_index);
+			return NULL;
+#else
+			*console_mode = CONSOLE_STDIO;
+#endif
+			break;
+		  case 264:
 			*console_path = parser.argument;
 			break;
 		  case 263:
@@ -246,11 +263,11 @@ static CmdOptionType *parse_args_impl(int argc, const char* argv[], CmdOptionTyp
 
 CmdOptionType *parse_args(int argc, const char* argv[])
 {
-	return parse_args_impl(argc, argv, &cmd_option, NULL, NULL, 0);
+	return parse_args_impl(argc, argv, &cmd_option, NULL, NULL, NULL, 0);
 }
 
 CmdOptionType *parse_machine_args(int argc, const char* argv[], CmdOptionType *options,
-		const char **console_path, const char **log_path, unsigned group_index)
+		ConsoleMode *console_mode, const char **console_path, const char **log_path, unsigned group_index)
 {
-	return parse_args_impl(argc, argv, options, console_path, log_path, group_index);
+	return parse_args_impl(argc, argv, options, console_mode, console_path, log_path, group_index);
 }

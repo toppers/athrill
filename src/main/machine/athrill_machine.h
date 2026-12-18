@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "machine_clock.h"
+#include "console_endpoint.h"
 #include "machine_config.h"
 
 #include "athrill_machine_program.h"
@@ -59,6 +60,14 @@ public:
 	// Streams remain owned by the caller.
 	void set_output(FILE *console, FILE *diagnostics);
 	FILE *console_stream(uint32 channel) const;
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	void set_console_log(FILE *stream) { console_log = stream; }
+	FILE *console_log_stream() const { return console_log; }
+#endif
+	#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+	void enable_console_endpoint(bool tcp);
+	ConsoleEndpoint *console_endpoint() const { return endpoint.get(); }
+#endif
 	FILE *diagnostic_stream() const { return diagnostics != nullptr ? diagnostics : stderr; }
 	// May be called from another thread. The caller then joins the run thread.
 	void request_stop();
@@ -104,6 +113,12 @@ private:
 	static AthrillMachine process_machine;
 	static Handle create_impl(const CmdOptionType &, MachineError &, bool process);
 	FILE *console = nullptr;
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	FILE *console_log = nullptr;
+#endif
+	#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+	std::unique_ptr<ConsoleEndpoint> endpoint;
+#endif
 	FILE *diagnostics = nullptr;
 	uint32 machine_index = 0U;
 	bool initialized = false;

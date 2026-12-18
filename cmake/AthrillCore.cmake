@@ -135,6 +135,11 @@ set(ATHRILL_MAIN_SOURCES
     "${ATHRILL_SRC_DIR}/debugger/executor/cpu_control/dbg_cpu_control.c"
     "${ATHRILL_SRC_DIR}/debugger/executor/cpu_control/dbg_cpu_thread_control.c"
 )
+if(ATHRILL_ENABLE_MULTI_INSTANCE AND ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE AND NOT WIN32)
+    list(APPEND ATHRILL_MAIN_SOURCES
+        "${ATHRILL_SRC_DIR}/main/console_endpoint.cpp"
+        "${ATHRILL_SRC_DIR}/main/console_server.cpp")
+endif()
 if(NOT ATHRILL_TARGET_HAS_CONSOLE_INPUT)
     list(APPEND ATHRILL_MAIN_SOURCES
         "${ATHRILL_SRC_DIR}/main/target_console_input_disabled.c")
@@ -346,3 +351,10 @@ function(athrill_apply_common_settings target_name)
             "${ATHRILL_WINDOWS_COMPAT_INCLUDE_DIR}")
     endif()
 endfunction()
+
+if(ATHRILL_ENABLE_MULTI_INSTANCE AND UNIX)
+    include(GNUInstallDirs)
+    add_executable(athrill-console "${ATHRILL_SRC_DIR}/console_client/athrill_console.cpp")
+    athrill_apply_common_settings(athrill-console)
+    install(TARGETS athrill-console RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
