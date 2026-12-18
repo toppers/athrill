@@ -22,6 +22,10 @@ typedef struct {
 } ElfSymbolType;
 extern Std_ReturnType elfsym_get_symbol(uint32 index, ElfSymbolType *elfsym);
 
+struct ElfSectionState;
+Std_ReturnType elfsym_get_symbol_num_from(const struct ElfSectionState *state, uint32 *sym_num);
+Std_ReturnType elfsym_get_symbol_from(const struct ElfSectionState *state, uint32 index, ElfSymbolType *elfsym);
+
 
 #define SECTION_DWARF_LINE_NAME		".debug_line"
 #define SECTION_DWARF_ABBREV_NAME	".debug_abbrev"

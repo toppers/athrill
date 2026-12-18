@@ -175,6 +175,10 @@ typedef struct {
 	DwarfUint32ArrayType *stack;
 } ElfDwarfStackType;
 
+struct ElfDwarfOpsState;
+void elf_dwarf_info_ops_init_stack(struct ElfDwarfOpsState *state);
+uint32 elf_dwarf_info_ops_eval_uconst(struct ElfDwarfOpsState *state, uint8 *data);
+
 extern void elf_dwarf_info_ops_init(void);
 extern uint32 elf_dwarf_info_ops_pop(void);
 extern void elf_dwarf_info_ops_push(uint32 data);

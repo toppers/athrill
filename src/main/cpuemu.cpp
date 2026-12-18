@@ -42,6 +42,9 @@ static void parse_devcfg_environment(TokenStringType *strp);
 
 Std_ReturnType cpuemu_symbol_set(void)
 {
+	const MachineProgram *program = athrill_current_program();
+	const auto *sections = program->sections;
+	SymbolState *symbols = program->symbols;
 	uint32 i;
 	uint32 num;
 	Std_ReturnType err;
@@ -52,13 +55,13 @@ Std_ReturnType cpuemu_symbol_set(void)
 	(void)cpuemu_get_devcfg_value("DISABLE_SYMBOL_UNDERSCORE", (uint32*)&disable_underscore);
 
 
-	err = elfsym_get_symbol_num(&num);
+	err = elfsym_get_symbol_num_from(sections, &num);
 	if (err != STD_E_OK) {
 		return err;
 	}
 
 	for (i = 0; i < num; i++) {
-		err = elfsym_get_symbol(i, &elfsym);
+		err = elfsym_get_symbol_from(sections, i, &elfsym);
 		if (err != STD_E_OK) {
 			return err;
 		}
@@ -67,21 +70,21 @@ Std_ReturnType cpuemu_symbol_set(void)
 		sym.size = elfsym.size;
 		switch (elfsym.type) {
 		case SYMBOL_TYPE_OBJECT:
-			if (symbol_gl_add(&sym) < 0) {
+			if (symbol_gl_add_from(symbols, &sym) < 0) {
 				return STD_E_INVALID;
 			}
 			break;
 		case SYMBOL_TYPE_FUNC:
-			if (symbol_func_add(&sym) < 0) {
+			if (symbol_func_add_from(symbols, &sym) < 0) {
 				return STD_E_INVALID;
 			}
 			break;
 		case SYMBOL_TYPE_NOTYPE:
 			if (sym.name[0] != '$') {
-				if (symbol_gl_add(&sym) < 0) {
+				if (symbol_gl_add_from(symbols, &sym) < 0) {
 					return STD_E_INVALID;
 				}
-				if (symbol_func_add(&sym) < 0) {
+				if (symbol_func_add_from(symbols, &sym) < 0) {
 					return STD_E_INVALID;
 				}
 			}
@@ -334,7 +337,7 @@ std_bool MachineClock::run_batch(CpuType &cpu)
 }
 
 static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu, int core_id_num,
-	const DbgCpuCallbackFuncEnableType &)
+	const DbgCpuCallbackFuncEnableType &, SymbolState *)
 {
 	auto &device_clock = clock.device_clock;
 	std_bool is_halt;
@@ -384,7 +387,7 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 	return is_halt;
 }
 static inline std_bool cpuemu_thread_run_dbg(MachineClock &clock, CpuType &cpu, int core_id_num,
-	const DbgCpuCallbackFuncEnableType &debug_options)
+	const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols)
 {
 	auto &device_clock = clock.device_clock;
 	std_bool is_halt;
@@ -419,9 +422,9 @@ static inline std_bool cpuemu_thread_run_dbg(MachineClock &clock, CpuType &cpu, 
 		/**
 		 * CPU 実行開始通知
 		 */
-		dbg_cpu_callback_start(cpu_get_pc(&cpu.cores[i].core), cpu_get_sp(&cpu.cores[i].core));
+		dbg_cpu_callback_start_from(symbols, cpu_get_pc(&cpu.cores[i].core), cpu_get_sp(&cpu.cores[i].core));
 
-		dbg_notify_cpu_clock_supply_start(&cpu.cores[i].core);
+		dbg_notify_cpu_clock_supply_start_from(symbols, &cpu.cores[i].core);
 
 		err = cpu_supply_clock_for(&cpu, i);
 		if ((err != STD_E_OK) && (cpu_illegal_access(i) == FALSE)) {
@@ -432,7 +435,7 @@ static inline std_bool cpuemu_thread_run_dbg(MachineClock &clock, CpuType &cpu, 
 		/**
 		 * CPU 実行完了通知
 		 */
-		dbg_notify_cpu_clock_supply_end(&cpu.cores[i].core, &debug_options);
+		dbg_notify_cpu_clock_supply_end_from(symbols, &cpu.cores[i].core, &debug_options);
 
 		if (cpu.cores[i].core.is_halt != TRUE) {
 			is_halt = FALSE;
@@ -511,8 +514,8 @@ static void cpuemu_exit_with_cleanup(int status)
 	exit(status);
 }
 
-template <std_bool (*step)(MachineClock &, CpuType &, int, const DbgCpuCallbackFuncEnableType &)>
-static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options);
+template <std_bool (*step)(MachineClock &, CpuType &, int, const DbgCpuCallbackFuncEnableType &, SymbolState *)>
+static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols);
 
 void *cpuemu_thread_run(void* arg)
 {
@@ -571,16 +574,16 @@ void *cpuemu_thread_run(void* arg)
 		}
 	}
 	if (config.is_cui_mode == TRUE) {
-		cpuemu_run<cpuemu_thread_run_dbg>(clock, cpu, core_id_num, debug_options);
+		cpuemu_run<cpuemu_thread_run_dbg>(clock, cpu, core_id_num, debug_options, machine.program()->symbols);
 	}
 	else {
-		cpuemu_run<cpuemu_thread_run_nodbg>(clock, cpu, core_id_num, debug_options);
+		cpuemu_run<cpuemu_thread_run_nodbg>(clock, cpu, core_id_num, debug_options, machine.program()->symbols);
 	}
 	return NULL;
 }
 
-template <std_bool (*step)(MachineClock &, CpuType &, int, const DbgCpuCallbackFuncEnableType &)>
-static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options)
+template <std_bool (*step)(MachineClock &, CpuType &, int, const DbgCpuCallbackFuncEnableType &, SymbolState *)>
+static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols)
 {
 	auto &device_clock = clock.device_clock;
 	const uint64 end_clock = clock.get_end_clock();
@@ -598,7 +601,7 @@ static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const
 			cpuemu_exit_with_cleanup(1);
 		}
 		osdep_handle_terminate_request();
-		const std_bool is_halt = step(clock, cpu, core_id_num, debug_options);
+		const std_bool is_halt = step(clock, cpu, core_id_num, debug_options, symbols);
 
 		if ((enable_skip == TRUE) && (is_halt == TRUE)
 				&& (device_clock.can_skip_clock == TRUE)

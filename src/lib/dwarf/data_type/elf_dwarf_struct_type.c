@@ -1,8 +1,9 @@
+#include "athrill_machine_program.h"
 #include "elf_dwarf_struct_type.h"
 #include "assert.h"
 #include <string.h>
 
-static void elf_dwarf_build_struct_member(DwarfDataStructType *obj, ElfDwarfDieType *member)
+static void elf_dwarf_build_struct_member(DwarfDataTypeState *state, DwarfDataStructType *obj, ElfDwarfDieType *member)
 {
 	uint32 size;
 	int j;
@@ -27,7 +28,7 @@ static void elf_dwarf_build_struct_member(DwarfDataStructType *obj, ElfDwarfDieT
 		case DW_AT_type:
 			//value = elf_dwarf_info_get_value(abbrev->attribute_form->data[j], attr, &size);
 			offset = elf_dwarf_info_get_value(abbrev->attribute_form->data[j], attr, &size);
-			err = dwarf_get_real_type_offset(offset, &mem.ref_debug_info_offset);
+			err = dwarf_get_real_type_offset_from(state, offset, &mem.ref_debug_info_offset);
 			if (err == STD_E_OK) {
 				mem.is_valid_ref_debug_info_offset = TRUE;
 				//printf("struct location off=0x%x\n", mem.ref_debug_info_offset);
@@ -55,7 +56,7 @@ static void elf_dwarf_build_struct_member(DwarfDataStructType *obj, ElfDwarfDieT
 		case DW_AT_specification:
 			break;
 		default:
-			dwarf_skip_unknown_attribute("struct", member->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "struct", member->offset, attr_type);
 			break;
 		}
 	}
@@ -63,7 +64,7 @@ static void elf_dwarf_build_struct_member(DwarfDataStructType *obj, ElfDwarfDieT
 	return;
 }
 
-static void elf_dwarf_build_struct_method(DwarfDataStructType *obj, ElfDwarfDieType *member)
+static void elf_dwarf_build_struct_method(DwarfDataTypeState *state, DwarfDataStructType *obj, ElfDwarfDieType *member)
 {
 	uint32 size;
 	int j;
@@ -87,7 +88,7 @@ static void elf_dwarf_build_struct_method(DwarfDataStructType *obj, ElfDwarfDieT
 			break;
 		case DW_AT_sibling:
 			offset = elf_dwarf_info_get_value(abbrev->attribute_form->data[j], attr, &size);
-			sibling = dwarf_get_die(offset);
+			sibling = dwarf_get_die_from(state, offset);
 			//printf("sibling=%p offset=0x%x\n", sibling, offset);
 			break;
 		case DW_AT_MIPS_linkage_name:
@@ -126,18 +127,18 @@ static void elf_dwarf_build_struct_method(DwarfDataStructType *obj, ElfDwarfDieT
 		case DW_AT_specification:
 			break;
 		default:
-			dwarf_skip_unknown_attribute("struct", member->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "struct", member->offset, attr_type);
 			break;
 		}
 	}
 	dwarf_add_struct_member(obj, &mem);
 	if (sibling != NULL) {
-		elf_dwarf_build_struct_method(obj, sibling);
+		elf_dwarf_build_struct_method(state, obj, sibling);
 	}
 	return;
 }
 
-void elf_dwarf_build_struct_type(ElfDwarfDieType *die)
+void elf_dwarf_build_struct_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	uint32 size;
 	int i;
@@ -190,7 +191,7 @@ void elf_dwarf_build_struct_type(ElfDwarfDieType *die)
 		case DW_AT_specification:
 			break;
 		default:
-			dwarf_skip_unknown_attribute("struct", die->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "struct", die->offset, attr_type);
 			break;
 		}
 	}
@@ -201,18 +202,23 @@ void elf_dwarf_build_struct_type(ElfDwarfDieType *die)
 	for (i = 0; i < die->children->current_array_size; i++) {
 		member = (ElfDwarfDieType*)die->children->data[i];
 		if (member->abbrev_info->tag == DW_TAG_member) {
-			elf_dwarf_build_struct_member(obj, member);
+			elf_dwarf_build_struct_member(state, obj, member);
 		}
 		else if(member->abbrev_info->tag == DW_TAG_subprogram) {
 			if (die->abbrev_info->tag == DW_TAG_class_type) {
-				elf_dwarf_build_struct_method(obj, member);
+				elf_dwarf_build_struct_method(state, obj, member);
 			}
 		}
 	}
 
 	obj->info.die = die;
-	dwarf_register_data_type(&obj->info);
+	dwarf_register_data_type_from(state, &obj->info);
 	return;
+}
+
+void elf_dwarf_build_struct_type(ElfDwarfDieType *die)
+{
+	elf_dwarf_build_struct_type_from(athrill_current_program()->types, die);
 }
 
 char *elf_dwarf_get_class_method_linkagename(char *classname, char *methodname)
@@ -243,7 +249,7 @@ char *elf_dwarf_get_class_method_linkagename(char *classname, char *methodname)
 	return NULL;
 }
 
-static void elf_dwarf_resolve_struct_union_member(DwarfDataStructType *struct_obj)
+static void elf_dwarf_resolve_struct_union_member(DwarfDataTypeState *state, DwarfDataStructType *struct_obj)
 {
 	int i;
 	DwarfDataStructMember *obj;
@@ -261,7 +267,7 @@ static void elf_dwarf_resolve_struct_union_member(DwarfDataStructType *struct_ob
 		if (obj->is_valid_ref_debug_info_offset == FALSE) {
 			continue;
 		}
-		obj->ref = elf_dwarf_get_data_type(obj->ref_debug_info_offset);
+		obj->ref = elf_dwarf_get_data_type_from(state, obj->ref_debug_info_offset);
 		if (obj->ref == NULL) {
 			//printf("Not supported:unknown typeref(%s) debug_offset=0x%x\n", obj->ref->typename, obj->ref_debug_info_offset);
 		}
@@ -272,10 +278,10 @@ static void elf_dwarf_resolve_struct_union_member(DwarfDataStructType *struct_ob
 	}
 }
 
-static void elf_dwarf_resolve_union(void)
+static void elf_dwarf_resolve_union(DwarfDataTypeState *state)
 {
 	int i;
-	ElfPointerArrayType	*my_types = dwarf_get_data_types(DATA_TYPE_UNION);
+	ElfPointerArrayType	*my_types = dwarf_get_data_types_from(state, DATA_TYPE_UNION);
 	DwarfDataStructType *obj;
 
 	if (my_types == NULL) {
@@ -284,14 +290,14 @@ static void elf_dwarf_resolve_union(void)
 
 	for (i = 0; i < my_types->current_array_size; i++) {
 		obj = (DwarfDataStructType *)my_types->data[i];
-		elf_dwarf_resolve_struct_union_member(obj);
+		elf_dwarf_resolve_struct_union_member(state, obj);
 	}
 	return;
 }
-static void elf_dwarf_resolve_struct(void)
+static void elf_dwarf_resolve_struct(DwarfDataTypeState *state)
 {
 	int i;
-	ElfPointerArrayType	*my_types = dwarf_get_data_types(DATA_TYPE_STRUCT);
+	ElfPointerArrayType	*my_types = dwarf_get_data_types_from(state, DATA_TYPE_STRUCT);
 	DwarfDataStructType *obj;
 
 	if (my_types == NULL) {
@@ -300,15 +306,15 @@ static void elf_dwarf_resolve_struct(void)
 
 	for (i = 0; i < my_types->current_array_size; i++) {
 		obj = (DwarfDataStructType *)my_types->data[i];
-		elf_dwarf_resolve_struct_union_member(obj);
+		elf_dwarf_resolve_struct_union_member(state, obj);
 	}
 	return;
 }
 
-static void elf_dwarf_resolve_class(void)
+static void elf_dwarf_resolve_class(DwarfDataTypeState *state)
 {
 	int i;
-	ElfPointerArrayType	*my_types = dwarf_get_data_types(DATA_TYPE_CLASS);
+	ElfPointerArrayType	*my_types = dwarf_get_data_types_from(state, DATA_TYPE_CLASS);
 	DwarfDataStructType *obj;
 
 	if (my_types == NULL) {
@@ -317,16 +323,21 @@ static void elf_dwarf_resolve_class(void)
 
 	for (i = 0; i < my_types->current_array_size; i++) {
 		obj = (DwarfDataStructType *)my_types->data[i];
-		elf_dwarf_resolve_struct_union_member(obj);
+		elf_dwarf_resolve_struct_union_member(state, obj);
 	}
+	return;
+}
+
+void elf_dwarf_resolve_struct_type_from(DwarfDataTypeState *state)
+{
+	elf_dwarf_resolve_struct(state);
+	elf_dwarf_resolve_union(state);
+	elf_dwarf_resolve_class(state);
 	return;
 }
 
 void elf_dwarf_resolve_struct_type(void)
 {
-	elf_dwarf_resolve_struct();
-	elf_dwarf_resolve_union();
-	elf_dwarf_resolve_class();
-	return;
+	elf_dwarf_resolve_struct_type_from(athrill_current_program()->types);
 }
 

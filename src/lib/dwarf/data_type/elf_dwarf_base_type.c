@@ -1,7 +1,8 @@
+#include "athrill_machine_program.h"
 #include "elf_dwarf_base_type.h"
 #include "assert.h"
 
-void elf_dwarf_build_base_type(ElfDwarfDieType *die)
+void elf_dwarf_build_base_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	int i;
 	uint32 size;
@@ -27,12 +28,17 @@ void elf_dwarf_build_base_type(ElfDwarfDieType *die)
 			//printf("encoding=0x%x\n", obj->encoding);
 			break;
 		default:
-			dwarf_skip_unknown_attribute("base", die->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "base", die->offset, attr_type);
 			break;
 		}
 	}
 	obj->info.die = die;
 
-	dwarf_register_data_type(&obj->info);
+	dwarf_register_data_type_from(state, &obj->info);
 	return;
+}
+
+void elf_dwarf_build_base_type(ElfDwarfDieType *die)
+{
+	elf_dwarf_build_base_type_from(athrill_current_program()->types, die);
 }

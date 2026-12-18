@@ -1,4 +1,6 @@
 #include "elf_dwarf_data_type.h"
+#include "elf_dwarf_data_type_state.h"
+#include "athrill_machine_program.h"
 #include "elf_dwarf_info.h"
 #include "elf_dwarf_base_type.h"
 #include "elf_dwarf_struct_type.h"
@@ -11,37 +13,30 @@
 #include "assert.h"
 #include <string.h>
 
-static ElfPointerArrayType	*dwarf_data_type_set[DATA_TYPE_NUM] = {
-		NULL,
-		NULL,
-		NULL,
-		NULL,
-		NULL,
-		NULL,
-		NULL,
-		NULL,
-		NULL,
-		NULL,
-};
+ElfPointerArrayType	*dwarf_get_data_types_from(DwarfDataTypeState *state, DwarfDataEnumType type)
+{
+	return state->dwarf_data_type_set[type];
+}
+
 ElfPointerArrayType	*dwarf_get_data_types(DwarfDataEnumType type)
 {
-	return dwarf_data_type_set[type];
+	return dwarf_get_data_types_from(athrill_current_program()->types, type);
 }
 
 
-typedef  void (*parse_func_table_t)(ElfDwarfDieType *die);
+typedef void (*parse_func_table_t)(DwarfDataTypeState *state, ElfDwarfDieType *die);
 
-static parse_func_table_t parse_func_table[DATA_TYPE_NUM] = {
-		elf_dwarf_build_base_type,
-		elf_dwarf_build_struct_type,
-		elf_dwarf_build_struct_type,
-		elf_dwarf_build_array_type,
-		elf_dwarf_build_pointer_type,
-		elf_dwarf_build_typedef_type,
-		elf_dwarf_build_enum_type,
-		elf_dwarf_build_variable_type,
-		elf_dwarf_build_subprogram_type,
-		elf_dwarf_build_struct_type,
+static const parse_func_table_t parse_func_table[DATA_TYPE_NUM] = {
+		elf_dwarf_build_base_type_from,
+		elf_dwarf_build_struct_type_from,
+		elf_dwarf_build_struct_type_from,
+		elf_dwarf_build_array_type_from,
+		elf_dwarf_build_pointer_type_from,
+		elf_dwarf_build_typedef_type_from,
+		elf_dwarf_build_enum_type_from,
+		elf_dwarf_build_variable_type_from,
+		elf_dwarf_build_subprogram_type_from,
+		elf_dwarf_build_struct_type_from,
 };
 
 static DwarfDataEnumType get_dataType(DwTagType tag)
@@ -87,7 +82,7 @@ static DwarfDataEnumType get_dataType(DwTagType tag)
 	return ret;
 }
 
-static void dwarf_search_die_recursive(ElfDwarfDieType *die)
+static void dwarf_search_die_recursive(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	int i_childs;
 	ElfDwarfDieType *child;
@@ -99,31 +94,30 @@ static void dwarf_search_die_recursive(ElfDwarfDieType *die)
 	type = get_dataType(die->abbrev_info->tag);
 	if ((type != DATA_TYPE_NUM) && (parse_func_table[type] != NULL)) {
 		//printf("die(%u)=0x%x\n", die->level, die->abbrev_info->tag);
-		parse_func_table[type](die);
+		parse_func_table[type](state, die);
 	}
 	if (die->children == NULL) {
 		return;
 	}
 	for (i_childs = 0; i_childs < die->children->current_array_size; i_childs++) {
 		child = die->children->data[i_childs];
-		dwarf_search_die_recursive(child);
+		dwarf_search_die_recursive(state, child);
 	}
 	return;
 }
-static ElfDwarfCompilationUnitHeaderType *current_cu = NULL;
-static void build_types(void)
+static void build_types(DwarfDataTypeState *state)
 {
 	int i_cu;
 	int i_die;
 	ElfDwarfCompilationUnitHeaderType	*cu;
 	ElfDwarfDieType						*die;
 
-	ElfPointerArrayType *compilation_unit_set = elf_dwarf_info_get();
+	ElfPointerArrayType *compilation_unit_set = state->units;
 
 	for (i_cu = 0; i_cu < compilation_unit_set->current_array_size; i_cu++) {
 		cu = (ElfDwarfCompilationUnitHeaderType *)compilation_unit_set->data[i_cu];
 		//printf("cu->offset=0x%x\n", cu->offset);
-		current_cu = cu;
+		state->current_cu = cu;
 		if (cu->dies == NULL) {
 			continue;
 		}
@@ -134,16 +128,16 @@ static void build_types(void)
 			}
 			//printf("die->abbrev_code=%u\n", die->abbrev_code);
 			//printf("die->children=0x%p\n", die->children);
-			dwarf_search_die_recursive(die);
+			dwarf_search_die_recursive(state, die);
 		}
 	}
-	current_cu = NULL;
+	state->current_cu = NULL;
 	return;
 }
-ElfDwarfDieType *dwarf_get_die(uint32 offset)
+ElfDwarfDieType *dwarf_get_die_from(DwarfDataTypeState *state, uint32 offset)
 {
 	int i_die;
-	ElfDwarfCompilationUnitHeaderType	*cu = current_cu;
+	ElfDwarfCompilationUnitHeaderType	*cu = state->current_cu;
 	ElfDwarfDieType						*die;
 	if (cu == NULL) {
 		return NULL;
@@ -157,7 +151,12 @@ ElfDwarfDieType *dwarf_get_die(uint32 offset)
 	return NULL;
 }
 
-static Std_ReturnType get_DW_AT_type_value(ElfDwarfDieType *die, uint32 *retp)
+ElfDwarfDieType *dwarf_get_die(uint32 offset)
+{
+	return dwarf_get_die_from(athrill_current_program()->types, offset);
+}
+
+static Std_ReturnType get_DW_AT_type_value(DwarfDataTypeState *state, ElfDwarfDieType *die, uint32 *retp)
 {
 	int i;
 	uint32 size;
@@ -186,7 +185,7 @@ static Std_ReturnType get_DW_AT_type_value(ElfDwarfDieType *die, uint32 *retp)
 			//printf("Not Supported:get_DW_AT_type_value:off=0x%x 0x%x\n", die->offset, attr_type);
 			return STD_E_NOENT;
 		default:
-			dwarf_skip_unknown_attribute("type", die->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "type", die->offset, attr_type);
 			break;
 		}
 	}
@@ -194,31 +193,33 @@ static Std_ReturnType get_DW_AT_type_value(ElfDwarfDieType *die, uint32 *retp)
 	return STD_E_NOENT;
 }
 
-#define DWARF_AT_NOTE_RANGE	0x4000U	/* DW_AT_hi_user + 1 */
-void dwarf_skip_unknown_attribute(const char *builder, uint32 die_offset, DwAtType attr_type)
+void dwarf_skip_unknown_attribute_from(DwarfDataTypeState *state, const char *builder, uint32 die_offset, DwAtType attr_type)
 {
-	static uint8 noted[DWARF_AT_NOTE_RANGE / 8U];
-	static std_bool noted_out_of_range = FALSE;
 	uint32 type = (uint32)attr_type;
 
 	if (type < DWARF_AT_NOTE_RANGE) {
-		if ((noted[type / 8U] & (uint8)(1U << (type % 8U))) != 0U) {
+		if ((state->noted[type / 8U] & (uint8)(1U << (type % 8U))) != 0U) {
 			return;
 		}
-		noted[type / 8U] |= (uint8)(1U << (type % 8U));
+		state->noted[type / 8U] |= (uint8)(1U << (type % 8U));
 	}
 	else {
-		if (noted_out_of_range) {
+		if (state->noted_out_of_range) {
 			return;
 		}
-		noted_out_of_range = TRUE;
+		state->noted_out_of_range = TRUE;
 	}
 	printf("WARNING: DWARF: skipped unsupported attribute 0x%x (%s, first at die 0x%x)\n",
 		type, builder, die_offset);
 }
 
+void dwarf_skip_unknown_attribute(const char *builder, uint32 die_offset, DwAtType attr_type)
+{
+	dwarf_skip_unknown_attribute_from(athrill_current_program()->types, builder, die_offset, attr_type);
+}
 
-Std_ReturnType dwarf_get_real_type_offset(uint32 offset, uint32 *retp)
+
+Std_ReturnType dwarf_get_real_type_offset_from(DwarfDataTypeState *state, uint32 offset, uint32 *retp)
 {
 	uint32 ret_offset;
 	int i_cu;
@@ -228,7 +229,7 @@ Std_ReturnType dwarf_get_real_type_offset(uint32 offset, uint32 *retp)
 	DwarfDataEnumType					type;
 	Std_ReturnType err;
 
-	ElfPointerArrayType *compilation_unit_set = elf_dwarf_info_get();
+	ElfPointerArrayType *compilation_unit_set = state->units != NULL ? state->units : elf_dwarf_info_get();
 
 retry:
 	for (i_cu = 0; i_cu < compilation_unit_set->current_array_size; i_cu++) {
@@ -249,7 +250,7 @@ retry:
 			type = get_dataType(die->abbrev_info->tag);
 			if (type == DATA_TYPE_NUM) {
 				//printf("tag=0x%x\n", die->abbrev_info->tag);
-				err = get_DW_AT_type_value(die, &ret_offset);
+				err = get_DW_AT_type_value(state, die, &ret_offset);
 				if (err != STD_E_OK) {
 					//printf("err = %d\n", err);
 					return err;
@@ -265,17 +266,22 @@ retry:
 	return ret_offset;
 }
 
+Std_ReturnType dwarf_get_real_type_offset(uint32 offset, uint32 *retp)
+{
+	return dwarf_get_real_type_offset_from(athrill_current_program()->types, offset, retp);
+}
 
-DwarfDataType *elf_dwarf_get_data_type(uint32 debug_info_offset)
+
+DwarfDataType *elf_dwarf_get_data_type_from(DwarfDataTypeState *state, uint32 debug_info_offset)
 {
 	int i;
 	int j;
 	for (i = 0; i < DATA_TYPE_NUM; i++) {
-		if (dwarf_data_type_set[i] == NULL) {
+		if (state->dwarf_data_type_set[i] == NULL) {
 			continue;
 		}
-		for (j = 0; j < dwarf_data_type_set[i]->current_array_size; j++) {
-			DwarfDataType *dtype = (DwarfDataType*)dwarf_data_type_set[i]->data[j];
+		for (j = 0; j < state->dwarf_data_type_set[i]->current_array_size; j++) {
+			DwarfDataType *dtype = (DwarfDataType*)state->dwarf_data_type_set[i]->data[j];
 			if (dtype->die->offset == debug_info_offset) {
 				//printf("debug_info_offset=0x%x\n", debug_info_offset);
 				//printf("type=0x%x %s\n", dtype->type, dtype->typename);
@@ -286,14 +292,19 @@ DwarfDataType *elf_dwarf_get_data_type(uint32 debug_info_offset)
 	return NULL;
 }
 
-static void resolve_reference(void)
+DwarfDataType *elf_dwarf_get_data_type(uint32 debug_info_offset)
 {
-	elf_dwarf_resolve_typedef_type();
-	elf_dwarf_resolve_pointer_type();
-	elf_dwarf_resolve_array_type();
-	elf_dwarf_resolve_struct_type();
-	elf_dwarf_resolve_variable_type();
-	elf_dwarf_resolve_subprogram_type();
+	return elf_dwarf_get_data_type_from(athrill_current_program()->types, debug_info_offset);
+}
+
+static void resolve_reference(DwarfDataTypeState *state)
+{
+	elf_dwarf_resolve_typedef_type_from(state);
+	elf_dwarf_resolve_pointer_type_from(state);
+	elf_dwarf_resolve_array_type_from(state);
+	elf_dwarf_resolve_struct_type_from(state);
+	elf_dwarf_resolve_variable_type_from(state);
+	elf_dwarf_resolve_subprogram_type_from(state);
 	return;
 }
 
@@ -301,10 +312,17 @@ static void resolve_reference(void)
  * 1) build definition
  * 2) resolve reference
  */
+static void dwarf_build_data_type_set_from(DwarfDataTypeState *state)
+{
+	state->units = elf_dwarf_info_get();
+	build_types(state);
+	resolve_reference(state);
+	state->units = NULL;
+}
+
 void dwarf_build_data_type_set(void)
 {
-	build_types();
-	resolve_reference();
+	dwarf_build_data_type_set_from(athrill_current_program()->types);
 }
 
 /*
@@ -312,23 +330,23 @@ void dwarf_build_data_type_set(void)
  * them for a large program (PX4: ~26 MB of DWARF 4) takes minutes, so the
  * loader only enables them and the first print builds them.
  */
-static std_bool data_type_set_enabled = FALSE;
-static std_bool data_type_set_built = FALSE;
 
 void dwarf_enable_data_type_set(void)
 {
-	data_type_set_enabled = TRUE;
+	DwarfDataTypeState *state = athrill_current_program()->types;
+	state->data_type_set_enabled = TRUE;
 }
 
 std_bool dwarf_ensure_data_type_set(void)
 {
-	if (data_type_set_enabled == FALSE) {
+	DwarfDataTypeState *state = athrill_current_program()->types;
+	if (state->data_type_set_enabled == FALSE) {
 		return FALSE;
 	}
-	if (data_type_set_built == FALSE) {
-		data_type_set_built = TRUE;
+	if (state->data_type_set_built == FALSE) {
+		state->data_type_set_built = TRUE;
 		printf("INFO: building DWARF variable types for the first print ...\n");
-		dwarf_build_data_type_set();
+		dwarf_build_data_type_set_from(state);
 	}
 	return TRUE;
 }
@@ -380,6 +398,7 @@ void *dwarf_alloc_data_type(DwarfDataEnumType type)
 
 void *dwarf_search_data_type(DwarfDataEnumType type, char *dirname, char *filename, char *typename)
 {
+	DwarfDataTypeState *state = athrill_current_program()->types;
 	int i;
 #if 0
 	int dirlen = strlen(dirname);
@@ -391,13 +410,13 @@ void *dwarf_search_data_type(DwarfDataEnumType type, char *dirname, char *filena
 	if (type >= DATA_TYPE_NUM) {
 		return NULL;
 	}
-	if (dwarf_data_type_set[type] == NULL) {
+	if (state->dwarf_data_type_set[type] == NULL) {
 		return NULL;
 	}
 
-	for (i = 0; i < dwarf_data_type_set[type]->current_array_size; i++) {
+	for (i = 0; i < state->dwarf_data_type_set[type]->current_array_size; i++) {
 		int len;
-		DwarfDataType *entry = (DwarfDataType *)dwarf_data_type_set[type]->data[i];
+		DwarfDataType *entry = (DwarfDataType *)state->dwarf_data_type_set[type]->data[i];
 
 		//printf("entry(0x%p\n", entry);
 		if (entry->typename == NULL) {
@@ -434,17 +453,18 @@ void *dwarf_search_data_type(DwarfDataEnumType type, char *dirname, char *filena
 }
 void *dwarf_search_data_type_from_die(DwarfDataEnumType type, uint32 die_off)
 {
+	DwarfDataTypeState *state = athrill_current_program()->types;
 	int i;
 
 	if (type >= DATA_TYPE_NUM) {
 		return NULL;
 	}
-	if (dwarf_data_type_set[type] == NULL) {
+	if (state->dwarf_data_type_set[type] == NULL) {
 		return NULL;
 	}
 
-	for (i = 0; i < dwarf_data_type_set[type]->current_array_size; i++) {
-		DwarfDataType *entry = (DwarfDataType *)dwarf_data_type_set[type]->data[i];
+	for (i = 0; i < state->dwarf_data_type_set[type]->current_array_size; i++) {
+		DwarfDataType *entry = (DwarfDataType *)state->dwarf_data_type_set[type]->data[i];
 		if (entry->die->offset == die_off) {
 			return entry;
 		}
@@ -452,18 +472,23 @@ void *dwarf_search_data_type_from_die(DwarfDataEnumType type, uint32 die_off)
 	return NULL;
 }
 
-void dwarf_register_data_type(DwarfDataType *entry)
+void dwarf_register_data_type_from(DwarfDataTypeState *state, DwarfDataType *entry)
 {
 	if (entry->type >= DATA_TYPE_NUM) {
 		return;
 	}
-	if (dwarf_data_type_set[entry->type] == NULL) {
-		dwarf_data_type_set[entry->type] = elf_array_alloc();
+	if (state->dwarf_data_type_set[entry->type] == NULL) {
+		state->dwarf_data_type_set[entry->type] = elf_array_alloc();
 	}
 	//printf("type=%u reg data=%s\n", entry->type, entry->typename);
 
-	elf_array_add_entry(dwarf_data_type_set[entry->type], entry);
+	elf_array_add_entry(state->dwarf_data_type_set[entry->type], entry);
 	return;
+}
+
+void dwarf_register_data_type(DwarfDataType *entry)
+{
+	dwarf_register_data_type_from(athrill_current_program()->types, entry);
 }
 
 

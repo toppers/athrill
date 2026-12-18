@@ -2,6 +2,7 @@
 #define _DBG_CPU_CONTROL_H_
 
 #include "std_types.h"
+#include "symbol_ops.h"
 #include "object_container.h"
 
 /*
@@ -137,5 +138,13 @@ extern void cpuctrl_profile_get(uint32 coreId, uint32 funcid, CpuProfileType *pr
 #define DBG_STACK_NUM					1024
 extern void cpuctrl_set_stack_pointer(uint32 sp);
 extern Std_ReturnType cpuctrl_get_stack_pointer(int glid, uint32 bt_number, uint32 *sp);
+
+
+void dbg_cpu_callback_start_from(SymbolState *symbols, uint32 pc, uint32 sp);
+void cpuctrl_set_func_log_trace_from(SymbolState *symbols, uint32 coreId, uint32 pc, uint32 sp);
+int cpuctrl_is_break_read_access_from(SymbolState *symbols, AthrillAddrType access_addr, uint32 size);
+int cpuctrl_is_break_write_access_from(SymbolState *symbols, AthrillAddrType access_addr, uint32 size);
+void cpuctrl_profile_collect_from(SymbolState *symbols, uint32 coreId, uint32 pc);
+void cpuctrl_set_stack_pointer_from(SymbolState *symbols, uint32 sp);
 
 #endif /* _DBG_CPU_CONTROL_H_ */

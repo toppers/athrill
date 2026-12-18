@@ -1,4 +1,6 @@
 #include "elf_dwarf_abbrev.h"
+#include "elf_dwarf_abbrev_state.h"
+#include "athrill_machine_program.h"
 #include "elf_section.h"
 #include <stdio.h>
 
@@ -24,11 +26,9 @@ static void print_ElfDwarfAbbrev(ElfDwarfAbbrevType *entry)
 #define	print_ElfDwarfAbbrev(arg)
 #endif
 
-static ElfPointerArrayType *elf_dwarf_abbrev_array = NULL;
-
-
 Std_ReturnType elf_dwarf_abbrev_load(uint8 *elf_data)
 {
+	ElfDwarfAbbrevState *state = athrill_current_program()->abbrev;
 	uint8 *section_data;
 	Std_ReturnType err;
 	uint32 section_size;
@@ -46,7 +46,7 @@ Std_ReturnType elf_dwarf_abbrev_load(uint8 *elf_data)
 	}
 	DBG_PRINTF(("**section_size=%u\n", section_size));
 
-	elf_dwarf_abbrev_array = elf_array_alloc();
+	state->entries = elf_array_alloc();
 
 	while (current_size < section_size) {
 		code = elf_dwarf_decode_uleb128(&section_data[current_size], &entry_size);
@@ -93,7 +93,7 @@ Std_ReturnType elf_dwarf_abbrev_load(uint8 *elf_data)
 		} while (attr_name != 0);
 
 		//print_ElfDwarfAbbrev(entry);
-		elf_array_add_entry(elf_dwarf_abbrev_array, entry);
+		elf_array_add_entry(state->entries, entry);
 	}
 	DBG_PRINTF(("END\n"));
 
@@ -102,11 +102,16 @@ Std_ReturnType elf_dwarf_abbrev_load(uint8 *elf_data)
 
 ElfDwarfAbbrevType *elf_dwarf_abbrev_get(uint32 offset)
 {
+	return elf_dwarf_abbrev_find(athrill_current_program()->abbrev, offset);
+}
+
+ElfDwarfAbbrevType *elf_dwarf_abbrev_find(const ElfDwarfAbbrevState *state, uint32 offset)
+{
 	ElfDwarfAbbrevType *entry;
 	int i;
 
-	for (i = 0; i < elf_dwarf_abbrev_array->current_array_size; i++) {
-		entry = (ElfDwarfAbbrevType *)elf_dwarf_abbrev_array->data[i];
+	for (i = 0; i < state->entries->current_array_size; i++) {
+		entry = (ElfDwarfAbbrevType *)state->entries->data[i];
 		if (entry->offset == offset) {
 			return entry;
 		}
@@ -116,12 +121,18 @@ ElfDwarfAbbrevType *elf_dwarf_abbrev_get(uint32 offset)
 
 ElfDwarfAbbrevType *elf_dwarf_abbrev_get_from_code(ElfDwarfAbbrevType *top, uint32 code)
 {
+	return elf_dwarf_abbrev_find_from_code(athrill_current_program()->abbrev, top, code);
+}
+
+ElfDwarfAbbrevType *elf_dwarf_abbrev_find_from_code(const ElfDwarfAbbrevState *state,
+	ElfDwarfAbbrevType *top, uint32 code)
+{
 	ElfDwarfAbbrevType *entry;
 	int i;
 	uint32 last_code = 0x0;
 
-	for (i = top->index; i < elf_dwarf_abbrev_array->current_array_size; i++) {
-		entry = (ElfDwarfAbbrevType *)elf_dwarf_abbrev_array->data[i];
+	for (i = top->index; i < state->entries->current_array_size; i++) {
+		entry = (ElfDwarfAbbrevType *)state->entries->data[i];
 		if (entry->code <= last_code) {
 			break;
 		}
@@ -135,12 +146,13 @@ ElfDwarfAbbrevType *elf_dwarf_abbrev_get_from_code(ElfDwarfAbbrevType *top, uint
 
 ElfDwarfAbbrevType *elf_dwarf_abbrev_next(ElfDwarfAbbrevType *current)
 {
+	ElfDwarfAbbrevState *state = athrill_current_program()->abbrev;
 	uint32 index = current->index;
 
-	if (index >= (elf_dwarf_abbrev_array->current_array_size - 1)) {
+	if (index >= (state->entries->current_array_size - 1)) {
 		return NULL;
 	}
-	return (ElfDwarfAbbrevType *)elf_dwarf_abbrev_array->data[index + 1];
+	return (ElfDwarfAbbrevType *)state->entries->data[index + 1];
 }
 
 

@@ -1,49 +1,62 @@
 #include "cpuemu_config.h"
-#include "symbol_ops.h"
+#include "symbol_ops_state.h"
+#include "athrill_machine_program.h"
 #include "std_types.h"
 #include "assert.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
-static uint32 symbolc_func_max_num = 0;
-static uint32 symbolc_gl_max_num = 0;
-
-static uint32 symbol_func_size = 0;
-static uint32 symbol_gl_size = 0;
-static DbgSymbolType *symbol_func;
-static DbgSymbolType *symbol_gl;
+uint32 symbol_get_func_num_from(SymbolState *state)
+{
+	return state->func_size;
+}
 
 uint32 symbol_get_func_num(void)
 {
-	return symbol_func_size;
+	return symbol_get_func_num_from(athrill_current_program()->symbols);
 }
+uint32 symbol_get_gl_num_from(SymbolState *state)
+{
+	return state->gl_size;
+}
+
 uint32 symbol_get_gl_num(void)
 {
-	return symbol_gl_size;
+	return symbol_get_gl_num_from(athrill_current_program()->symbols);
 }
+int symbol_gl_add_from(SymbolState *state, DbgSymbolType *sym)
+{
+	if (state->gl_size >= state->gl_capacity) {
+		state->gl_capacity += CPUEMU_CONFIG_OBJECT_SYMBOL_TABLE_NUM;
+		state->gl = realloc(state->gl, state->gl_capacity * sizeof(DbgSymbolType));
+		ASSERT(state->gl != NULL);
+	}
+	state->gl[state->gl_size] = *sym;
+	state->gl_size++;
+	return 0;
+}
+
 int symbol_gl_add(DbgSymbolType *sym)
 {
-	if (symbol_gl_size >= symbolc_gl_max_num) {
-		symbolc_gl_max_num += CPUEMU_CONFIG_OBJECT_SYMBOL_TABLE_NUM;
-		symbol_gl = realloc(symbol_gl, symbolc_gl_max_num * sizeof(DbgSymbolType));
-		ASSERT(symbol_gl != NULL);
+	return symbol_gl_add_from(athrill_current_program()->symbols, sym);
+}
+
+int symbol_func_add_from(SymbolState *state, DbgSymbolType *sym)
+{
+	if (state->func_size >= state->func_capacity) {
+		state->func_capacity += CPUEMU_CONFIG_OBJECT_SYMBOL_TABLE_NUM;
+		state->func = realloc(state->func, state->func_capacity * sizeof(DbgSymbolType));
+		ASSERT(state->func != NULL);
 	}
-	symbol_gl[symbol_gl_size] = *sym;
-	symbol_gl_size++;
+	state->func[state->func_size] = *sym;
+	state->func_size++;
 	return 0;
 }
 
 int symbol_func_add(DbgSymbolType *sym)
 {
-	if (symbol_func_size >= symbolc_func_max_num) {
-		symbolc_func_max_num += CPUEMU_CONFIG_OBJECT_SYMBOL_TABLE_NUM;
-		symbol_func = realloc(symbol_func, symbolc_func_max_num * sizeof(DbgSymbolType));
-		ASSERT(symbol_func != NULL);
-	}
-	symbol_func[symbol_func_size] = *sym;
-	symbol_func_size++;
-	return 0;
+	return symbol_func_add_from(athrill_current_program()->symbols, sym);
 }
 
 
@@ -59,25 +72,16 @@ int symbol_func_add(DbgSymbolType *sym)
  * max_end[k] is the largest end among order[0..k], which bounds the
  * backward scan over symbols that may still contain the address.
  */
-typedef struct {
-	uint32 built_count;
-	uint32 *order;
-	AthrillAddrType *max_end;
-} SymbolRangeIndex;
-
-static SymbolRangeIndex symbol_func_index;
-static SymbolRangeIndex symbol_gl_index;
-static const DbgSymbolType *symbol_sort_table;
-
+/* Each sort entry carries its address so qsort needs no shared context. */
 static int symbol_compare_start(const void *left, const void *right)
 {
-	uint32 a = *(const uint32 *)left;
-	uint32 b = *(const uint32 *)right;
+	const SymbolRangeEntry *a = left;
+	const SymbolRangeEntry *b = right;
 
-	if (symbol_sort_table[a].addr != symbol_sort_table[b].addr) {
-		return symbol_sort_table[a].addr < symbol_sort_table[b].addr ? -1 : 1;
+	if (a->addr != b->addr) {
+		return a->addr < b->addr ? -1 : 1;
 	}
-	return a < b ? -1 : (a > b ? 1 : 0);
+	return a->id < b->id ? -1 : (a->id > b->id ? 1 : 0);
 }
 
 static void symbol_index_build(SymbolRangeIndex *index, const DbgSymbolType *table, uint32 count)
@@ -86,16 +90,16 @@ static void symbol_index_build(SymbolRangeIndex *index, const DbgSymbolType *tab
 	AthrillAddrType end;
 	uint32 k;
 
-	index->order = realloc(index->order, (count + 1U) * sizeof(uint32));
+	index->order = realloc(index->order, (count + 1U) * sizeof(SymbolRangeEntry));
 	index->max_end = realloc(index->max_end, (count + 1U) * sizeof(AthrillAddrType));
 	ASSERT((index->order != NULL) && (index->max_end != NULL));
 	for (k = 0; k < count; k++) {
-		index->order[k] = k;
+		index->order[k].id = k;
+		index->order[k].addr = table[k].addr;
 	}
-	symbol_sort_table = table;
-	qsort(index->order, count, sizeof(uint32), symbol_compare_start);
+	qsort(index->order, count, sizeof(SymbolRangeEntry), symbol_compare_start);
 	for (k = 0; k < count; k++) {
-		end = table[index->order[k]].addr + table[index->order[k]].size;
+		end = index->order[k].addr + table[index->order[k].id].size;
 		if (end > max_end) {
 			max_end = end;
 		}
@@ -120,7 +124,7 @@ static int symbol_index_find(SymbolRangeIndex *index, const DbgSymbolType *table
 	/* low = number of symbols whose start address is <= addr */
 	while (low < high) {
 		middle = low + (high - low) / 2U;
-		if (table[index->order[middle]].addr <= addr) {
+		if (index->order[middle].addr <= addr) {
 			low = middle + 1U;
 		}
 		else {
@@ -131,10 +135,10 @@ static int symbol_index_find(SymbolRangeIndex *index, const DbgSymbolType *table
 		if (index->max_end[k - 1U] <= addr) {
 			break;
 		}
-		symbol = &table[index->order[k - 1U]];
+		symbol = &table[index->order[k - 1U].id];
 		if ((addr < symbol->addr + symbol->size)
-			&& ((found < 0) || (index->order[k - 1U] < (uint32)found))) {
-			found = (int)index->order[k - 1U];
+			&& ((found < 0) || (index->order[k - 1U].id < (uint32)found))) {
+			found = (int)index->order[k - 1U].id;
 		}
 	}
 	return found;
@@ -148,156 +152,195 @@ const char *symbol_registered_name(const char *elf_name, std_bool keep_prefix)
 	return &elf_name[1];
 }
 
-int symbol_get_func(char *funcname, uint32 func_len, AthrillAddrType *addrp, uint32 *size)
+int symbol_get_func_from(SymbolState *state, char *funcname, uint32 func_len, AthrillAddrType *addrp, uint32 *size)
 {
 	int i;
 	uint32 len;
 
-	for (i = 0; i < symbol_func_size; i++) {
-		len = strlen(symbol_func[i].name);
+	for (i = 0; i < state->func_size; i++) {
+		len = strlen(state->func[i].name);
 
 		if (func_len != len) {
 			continue;
 		}
-		if (strncmp(funcname, symbol_func[i].name, func_len) != 0) {
+		if (strncmp(funcname, state->func[i].name, func_len) != 0) {
 			continue;
 		}
-		*addrp = symbol_func[i].addr;
-		*size = symbol_func[i].size;
+		*addrp = state->func[i].addr;
+		*size = state->func[i].size;
 		return 0;
 	}
 	return -1;
 }
+int symbol_get_func(char *funcname, uint32 func_len, AthrillAddrType *addrp, uint32 *size)
+{
+	return symbol_get_func_from(athrill_current_program()->symbols, funcname, func_len, addrp, size);
+}
+
 char * symbol_pc2func(AthrillAddrType pc)
 {
+	SymbolState *state = athrill_current_program()->symbols;
 	int i;
 
-	for (i = 0; i < symbol_func_size; i++) {
-		if (pc < symbol_func[i].addr) {
+	for (i = 0; i < state->func_size; i++) {
+		if (pc < state->func[i].addr) {
 			continue;
 		}
-		if (pc >= (symbol_func[i].addr + symbol_func[i].size)) {
+		if (pc >= (state->func[i].addr + state->func[i].size)) {
 			continue;
 		}
-		return  symbol_func[i].name;
+		return  state->func[i].name;
 	}
 	return NULL;
 }
 void symbol_set_pc(int funcid, uint32 core_id, uint32 sp)
 {
-	symbol_func[funcid].enter_sp[core_id] = sp;
+	SymbolState *state = athrill_current_program()->symbols;
+	state->func[funcid].enter_sp[core_id] = sp;
 	return;
 }
 uint32 symbol_get_entered_sp(int funcid, uint32 core_id)
 {
-	return symbol_func[funcid].enter_sp[core_id];
+	SymbolState *state = athrill_current_program()->symbols;
+	return state->func[funcid].enter_sp[core_id];
+}
+
+int symbol_pc2funcid_from(SymbolState *state, AthrillAddrType pc, AthrillAddrType *funcaddr)
+{
+	int found;
+
+	if (state->last_funcid >= 0) {
+		if ((pc >= state->func[state->last_funcid].addr) &&
+				(pc < (state->func[state->last_funcid].addr + state->func[state->last_funcid].size))) {
+			*funcaddr = state->func[state->last_funcid].addr;
+			return state->last_funcid;
+		}
+	}
+	found = symbol_index_find(&state->func_index, state->func, state->func_size, pc);
+	if (found >= 0) {
+		*funcaddr = state->func[found].addr;
+		state->last_funcid = found;
+	}
+	return found;
 }
 
 int symbol_pc2funcid(AthrillAddrType pc, AthrillAddrType *funcaddr)
 {
-	int found;
-	static int last_funcid = -1;
-
-	if (last_funcid >= 0) {
-		if ((pc >= symbol_func[last_funcid].addr) &&
-				(pc < (symbol_func[last_funcid].addr + symbol_func[last_funcid].size))) {
-			*funcaddr = symbol_func[last_funcid].addr;
-			return last_funcid;
-		}
-	}
-	found = symbol_index_find(&symbol_func_index, symbol_func, symbol_func_size, pc);
-	if (found >= 0) {
-		*funcaddr = symbol_func[found].addr;
-		last_funcid = found;
-	}
-	return found;
+	return symbol_pc2funcid_from(athrill_current_program()->symbols, pc, funcaddr);
 }
-char * symbol_funcid2funcname(int id)
+char * symbol_funcid2funcname_from(SymbolState *state, int id)
 {
 	if (id < 0) {
 		return "unknown";
 	}
-	return symbol_func[id].name;
+	return state->func[id].name;
 }
+
+char * symbol_funcid2funcname(int id)
+{
+	return symbol_funcid2funcname_from(athrill_current_program()->symbols, id);
+}
+AthrillAddrType symbol_funcid2funcaddr_from(SymbolState *state, int id)
+{
+	return state->func[id].addr;
+}
+
 AthrillAddrType symbol_funcid2funcaddr(int id)
 {
-	return symbol_func[id].addr;
+	return symbol_funcid2funcaddr_from(athrill_current_program()->symbols, id);
 }
 uint32 symbol_funcid2funcsize(int id)
 {
-	return symbol_func[id].size;
+	SymbolState *state = athrill_current_program()->symbols;
+	return state->func[id].size;
 }
 
 
 int symbol_get_gl(char *gl_name, uint32 gl_len, AthrillAddrType *addrp, uint32 *size)
 {
+	SymbolState *state = athrill_current_program()->symbols;
 	int i;
 	uint32 len;
 
-	for (i = 0; i < symbol_gl_size; i++) {
-		len = strlen(symbol_gl[i].name);
+	for (i = 0; i < state->gl_size; i++) {
+		len = strlen(state->gl[i].name);
 
 		if (gl_len != len) {
 			continue;
 		}
-		if (strncmp(gl_name, symbol_gl[i].name, gl_len) != 0) {
+		if (strncmp(gl_name, state->gl[i].name, gl_len) != 0) {
 			continue;
 		}
-		*addrp = symbol_gl[i].addr;
-		*size = symbol_gl[i].size;
+		*addrp = state->gl[i].addr;
+		*size = state->gl[i].size;
 		return i;
 	}
 	return -1;
 }
 
-int symbol_addr2glid(AthrillAddrType addr, AthrillAddrType *gladdr)
+int symbol_addr2glid_from(SymbolState *state, AthrillAddrType addr, AthrillAddrType *gladdr)
 {
 	int found;
-	static int last_glid = -1;
 
-	if (last_glid >= 0) {
-		if ((addr >= symbol_gl[last_glid].addr) &&
-				(addr < (symbol_gl[last_glid].addr + symbol_gl[last_glid].size))) {
-			*gladdr = symbol_gl[last_glid].addr;
-			return last_glid;
+	if (state->last_glid >= 0) {
+		if ((addr >= state->gl[state->last_glid].addr) &&
+				(addr < (state->gl[state->last_glid].addr + state->gl[state->last_glid].size))) {
+			*gladdr = state->gl[state->last_glid].addr;
+			return state->last_glid;
 		}
 	}
-	found = symbol_index_find(&symbol_gl_index, symbol_gl, symbol_gl_size, addr);
+	found = symbol_index_find(&state->gl_index, state->gl, state->gl_size, addr);
 	if (found >= 0) {
-		*gladdr = symbol_gl[found].addr;
-		last_glid = found;
+		*gladdr = state->gl[found].addr;
+		state->last_glid = found;
 	}
 	return found;
 }
 
+int symbol_addr2glid(AthrillAddrType addr, AthrillAddrType *gladdr)
+{
+	return symbol_addr2glid_from(athrill_current_program()->symbols, addr, gladdr);
+}
+
+char * symbol_glid2glname_from(SymbolState *state, int id)
+{
+	return state->gl[id].name;
+}
+
 char * symbol_glid2glname(int id)
 {
-	return symbol_gl[id].name;
+	return symbol_glid2glname_from(athrill_current_program()->symbols, id);
+}
+
+AthrillAddrType symbol_glid2gladdr_from(SymbolState *state, int id)
+{
+	return state->gl[id].addr;
 }
 
 AthrillAddrType symbol_glid2gladdr(int id)
 {
-	return symbol_gl[id].addr;
+	return symbol_glid2gladdr_from(athrill_current_program()->symbols, id);
 }
 
 void symbol_print_gl(char *gl_name, uint32 show_num)
 {
+	SymbolState *state = athrill_current_program()->symbols;
 	int i;
 	uint32 len;
 	uint32 gl_len;
 
 	gl_len = strlen(gl_name);
-	for (i = 0; i < symbol_gl_size; i++) {
-		len = strlen(symbol_gl[i].name);
+	for (i = 0; i < state->gl_size; i++) {
+		len = strlen(state->gl[i].name);
 		if (len < gl_len) {
 			continue;
 		}
 
-		if (strncmp(gl_name, symbol_gl[i].name, gl_len) != 0) {
+		if (strncmp(gl_name, state->gl[i].name, gl_len) != 0) {
 			continue;
 		}
 		if (show_num > 0) {
-			printf("candidate %s\n", symbol_gl[i].name);
+			printf("candidate %s\n", state->gl[i].name);
 			show_num--;
 		}
 		else {
@@ -310,22 +353,23 @@ void symbol_print_gl(char *gl_name, uint32 show_num)
 
 void symbol_print_func(char *gl_name, uint32 show_num)
 {
+	SymbolState *state = athrill_current_program()->symbols;
 	int i;
 	uint32 len;
 	uint32 gl_len;
 
 	gl_len = strlen(gl_name);
-	for (i = 0; i < symbol_func_size; i++) {
-		len = strlen(symbol_func[i].name);
+	for (i = 0; i < state->func_size; i++) {
+		len = strlen(state->func[i].name);
 		if (len < gl_len) {
 			continue;
 		}
 
-		if (strncmp(gl_name, symbol_func[i].name, gl_len) != 0) {
+		if (strncmp(gl_name, state->func[i].name, gl_len) != 0) {
 			continue;
 		}
 		if (show_num > 0) {
-			printf("candidate %s\n", symbol_func[i].name);
+			printf("candidate %s\n", state->func[i].name);
 			show_num--;
 		}
 		else {

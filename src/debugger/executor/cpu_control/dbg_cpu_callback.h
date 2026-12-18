@@ -2,6 +2,7 @@
 #define _DBG_CPU_CALLBACK_H_
 
 #include "std_types.h"
+#include "symbol_ops.h"
 #include "cpu_config.h"
 #include "target_cpu.h"
 #include "dbg_log.h"
@@ -24,4 +25,8 @@ extern void dbg_notify_cpu_clock_supply_end(const TargetCoreType *core, const Db
 extern void dbg_cpu_callback_set_gdb_mode(std_bool enabled);
 
 extern std_bool cpuemu_cui_mode(void);
+
+void dbg_notify_cpu_clock_supply_start_from(SymbolState *symbols, const TargetCoreType *core);
+void dbg_notify_cpu_clock_supply_end_from(SymbolState *symbols, const TargetCoreType *core, const DbgCpuCallbackFuncEnableType *enable_dbg);
+
 #endif /* _DBG_CPU_CALLBACK_H_ */

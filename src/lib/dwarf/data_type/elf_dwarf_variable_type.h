@@ -7,4 +7,8 @@
 extern void elf_dwarf_build_variable_type(ElfDwarfDieType *die);
 extern void elf_dwarf_resolve_variable_type(void);
 
+
+void elf_dwarf_build_variable_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die);
+void elf_dwarf_resolve_variable_type_from(DwarfDataTypeState *state);
+
 #endif /* _ELF_DWARF_VARIABLE_TYPE_H_ */

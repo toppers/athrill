@@ -1,7 +1,8 @@
+#include "athrill_machine_program.h"
 #include "elf_dwarf_enum_type.h"
 #include "assert.h"
 
-void elf_dwarf_build_enum_type(ElfDwarfDieType *die)
+void elf_dwarf_build_enum_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	uint32 size;
 	int i;
@@ -37,7 +38,7 @@ void elf_dwarf_build_enum_type(ElfDwarfDieType *die)
 		case DW_AT_enum_class:
 			break;
 		default:
-			dwarf_skip_unknown_attribute("enum", die->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "enum", die->offset, attr_type);
 			break;
 		}
 	}
@@ -64,7 +65,7 @@ void elf_dwarf_build_enum_type(ElfDwarfDieType *die)
 				mem.const_value = elf_dwarf_info_get_value(abbrev->attribute_form->data[j], attr, &size);
 				break;
 			default:
-				dwarf_skip_unknown_attribute("enum", member->offset, attr_type);
+				dwarf_skip_unknown_attribute_from(state, "enum", member->offset, attr_type);
 				break;
 			}
 		}
@@ -72,5 +73,10 @@ void elf_dwarf_build_enum_type(ElfDwarfDieType *die)
 	}
 
 	obj->info.die = die;
-	dwarf_register_data_type(&obj->info);
+	dwarf_register_data_type_from(state, &obj->info);
+}
+
+void elf_dwarf_build_enum_type(ElfDwarfDieType *die)
+{
+	elf_dwarf_build_enum_type_from(athrill_current_program()->types, die);
 }

@@ -1,7 +1,8 @@
+#include "athrill_machine_program.h"
 #include "elf_dwarf_pointer_type.h"
 #include "assert.h"
 
-void elf_dwarf_build_pointer_type(ElfDwarfDieType *die)
+void elf_dwarf_build_pointer_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die)
 {
 	int i;
 	uint32 size;
@@ -29,28 +30,33 @@ void elf_dwarf_build_pointer_type(ElfDwarfDieType *die)
 			break;
 		case DW_AT_type:
 			offset = elf_dwarf_info_get_value(abbrev->attribute_form->data[i], attr, &size);
-			 err = dwarf_get_real_type_offset(offset, &obj->ref_debug_info_offset);
+			 err = dwarf_get_real_type_offset_from(state, offset, &obj->ref_debug_info_offset);
 			 if (err == STD_E_OK) {
 				 obj->is_valid_ref_debug_info_offset = TRUE;
 			 }
 			//printf("ref_debug_info_offset:off=0x%x\n", obj->ref_debug_info_offset);
 			break;
 		default:
-			dwarf_skip_unknown_attribute("pointer", die->offset, attr_type);
+			dwarf_skip_unknown_attribute_from(state, "pointer", die->offset, attr_type);
 			break;
 		}
 	}
 	obj->info.die = die;
 
-	dwarf_register_data_type(&obj->info);
+	dwarf_register_data_type_from(state, &obj->info);
 
 	return;
 }
 
-void elf_dwarf_resolve_pointer_type(void)
+void elf_dwarf_build_pointer_type(ElfDwarfDieType *die)
+{
+	elf_dwarf_build_pointer_type_from(athrill_current_program()->types, die);
+}
+
+void elf_dwarf_resolve_pointer_type_from(DwarfDataTypeState *state)
 {
 	int i;
-	ElfPointerArrayType	*my_types = dwarf_get_data_types(DATA_TYPE_POINTER);
+	ElfPointerArrayType	*my_types = dwarf_get_data_types_from(state, DATA_TYPE_POINTER);
 	DwarfDataPointerType *obj;
 	if (my_types == NULL) {
 		return;
@@ -63,7 +69,7 @@ void elf_dwarf_resolve_pointer_type(void)
 		if (obj->is_valid_ref_debug_info_offset == FALSE) {
 			continue;
 		}
-		obj->ref = elf_dwarf_get_data_type(obj->ref_debug_info_offset);
+		obj->ref = elf_dwarf_get_data_type_from(state, obj->ref_debug_info_offset);
 		//printf("pointer(0x%x):off=0x%x ref_off=0x%x\n", obj->info.die->offset, obj->ref_debug_info_offset, obj->ref->die->offset);
 		if (obj->ref == NULL) {
 			//printf("Not supported:unknown typeref(%s) debug_offset=0x%x\n", obj->info.typename, obj->ref_debug_info_offset);
@@ -73,4 +79,9 @@ void elf_dwarf_resolve_pointer_type(void)
 		}
 	}
 	return;
+}
+
+void elf_dwarf_resolve_pointer_type(void)
+{
+	elf_dwarf_resolve_pointer_type_from(athrill_current_program()->types);
 }

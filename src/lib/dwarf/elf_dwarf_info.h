@@ -43,7 +43,7 @@ typedef struct ElfDwarfDie {
 	ElfPointerArrayType	*children;
 } ElfDwarfDieType;
 
-typedef struct {
+typedef struct ElfDwarfCompilationUnitHeader {
 	uint32				offset;
 	uint32				length;
 	uint16				version;

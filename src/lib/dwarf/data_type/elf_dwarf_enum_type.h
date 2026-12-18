@@ -6,4 +6,7 @@
 
 extern void elf_dwarf_build_enum_type(ElfDwarfDieType *die);
 
+
+void elf_dwarf_build_enum_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die);
+
 #endif /* _ELF_DWARF_ENUM_TYPE_H_ */

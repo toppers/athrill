@@ -6,7 +6,20 @@
 #include "machine_clock.h"
 #include "machine_config.h"
 
+#include "athrill_machine_program.h"
+
 extern "C" {
+#include "symbol_ops_state.h"
+#include "data_type/elf_dwarf_data_type_state.h"
+#include "file_address_mapping_state.h"
+#include "hash_state.h"
+#include "athrill_host_function_state.h"
+#include "elf_section_state.h"
+#include "elf_dwarf_abbrev_state.h"
+#include "elf_dwarf_info_state.h"
+#include "elf_dwarf_line_state.h"
+#include "elf_dwarf_loc_state.h"
+#include "elf_dwarf_info_ops_state.h"
 #include "cpuemu_ops.h"
 #include "mpu.h"
 #include "option/option.h"
@@ -32,7 +45,9 @@ public:
 	};
 	using Handle = std::unique_ptr<AthrillMachine, Release>;
 
-	// The options and the data they reference must outlive the machine.
+	// The caller owns the options and their data, which must outlive the machine.
+	// Section and DWARF tables borrow the ELF buffer in options.load_file,
+	// including across a Hakoniwa reload, which restores guest bytes.
 	static Handle create(const CmdOptionType &options, MachineError &error);
 	static void set_terminate_machine(AthrillMachine *machine);
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
@@ -58,6 +73,7 @@ public:
 	int reset();
 	MachineClock clock;
 	MachineConfig config;
+	const MachineProgram *program() { return &loaded_program.table; }
 
 private:
 	AthrillMachine() = default;
@@ -67,6 +83,22 @@ private:
 	alignas(128) CpuType cpu_storage{};
 	alignas(128) MpuAddressMapType mpu_storage{};
 #endif
+
+	struct alignas(128) ProgramStorage {
+		ElfSectionState sections{};
+		ElfDwarfAbbrevState abbrev{};
+		ElfDwarfInfoState info{};
+		ElfDwarfLineState line{};
+		ElfDwarfLocState locations{};
+		ElfDwarfOpsState ops{};
+		SymbolState symbols{};
+		DwarfDataTypeState types{};
+		FileAddressMappingState source{};
+		HashState hash{};
+		HostFunctionState host_functions{};
+		MachineProgram table{};
+	};
+	ProgramStorage loaded_program;
 
 	const CmdOptionType *options = nullptr;
 	uint8 *hakoniwa_elf_data = nullptr;

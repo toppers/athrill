@@ -52,6 +52,11 @@ MpuAddressMapType *athrill_current_mpu(void)
 }
 #endif
 
+const MachineProgram *athrill_current_program(void)
+{
+	return AthrillMachine::current().program();
+}
+
 void *athrill_current_thread_machine(void)
 {
 	return &AthrillMachine::current();
@@ -137,6 +142,21 @@ AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, Mach
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	machine->mpu() = athrill_initial_mpu_address_map;
 #endif
+	// Populate the table at runtime to keep the storage zero-initialized.
+	auto &program = machine->loaded_program;
+	program.table.sections = &program.sections;
+	program.table.abbrev = &program.abbrev;
+	program.table.info = &program.info;
+	program.table.line = &program.line;
+	program.table.locations = &program.locations;
+	program.table.ops = &program.ops;
+	program.table.symbols = &program.symbols;
+	program.symbols.last_funcid = -1;
+	program.symbols.last_glid = -1;
+	program.table.types = &program.types;
+	program.table.source = &program.source;
+	program.table.hash = &program.hash;
+	program.table.host_functions = &program.host_functions;
 	machine->clock.set_end_clock(ULLONG_MAX);
 	machine->options = &options;
 	AthrillAddrType entry_addr = 0U;

@@ -12,13 +12,22 @@
  * Also symbol_registered_name(): the leading underscore dropped unless
  * kept, a name without one (or empty) kept whole.
  */
-#include "symbol_ops.h"
+#include "symbol_ops_state.h"
+#include "athrill_machine_program.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define SYMBOLS 3000U
 #define LOOKUPS 200000U
+
+static SymbolState symbols;
+static const MachineProgram program = { .symbols = &symbols };
+
+const MachineProgram *athrill_current_program(void)
+{
+	return &program;
+}
 
 static DbgSymbolType reference[SYMBOLS];
 static unsigned count;
@@ -142,6 +151,8 @@ int main(void)
 {
 	unsigned i;
 
+	symbols.last_funcid = -1;
+	symbols.last_glid = -1;
 	check_name("_main", FALSE, "main");
 	check_name("__start", FALSE, "_start");
 	check_name("arch_cpu_idle", FALSE, "arch_cpu_idle");

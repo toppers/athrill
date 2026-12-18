@@ -247,6 +247,11 @@ typedef struct {
 
 extern Std_ReturnType elf_dwarf_abbrev_load(uint8 *elf_data);
 extern ElfDwarfAbbrevType *elf_dwarf_abbrev_get(uint32 offset);
+
+struct ElfDwarfAbbrevState;
+ElfDwarfAbbrevType *elf_dwarf_abbrev_find(const struct ElfDwarfAbbrevState *state, uint32 offset);
+ElfDwarfAbbrevType *elf_dwarf_abbrev_find_from_code(const struct ElfDwarfAbbrevState *state,
+	ElfDwarfAbbrevType *top, uint32 code);
 extern ElfDwarfAbbrevType *elf_dwarf_abbrev_next(ElfDwarfAbbrevType *current);
 extern ElfDwarfAbbrevType *elf_dwarf_abbrev_get_from_code(ElfDwarfAbbrevType *top, uint32 code);
 extern ElfDwarfAbbrevType *elf_dwarf_abbrev_alloc_empty_ElfDwarfAbbrev(void);

@@ -7,4 +7,8 @@
 extern void elf_dwarf_build_pointer_type(ElfDwarfDieType *die);
 extern void elf_dwarf_resolve_pointer_type(void);
 
+
+void elf_dwarf_build_pointer_type_from(DwarfDataTypeState *state, ElfDwarfDieType *die);
+void elf_dwarf_resolve_pointer_type_from(DwarfDataTypeState *state);
+
 #endif /* _ELF_DWARF_POINTER_TYPE_H_ */
