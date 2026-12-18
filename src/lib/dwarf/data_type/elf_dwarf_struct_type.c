@@ -238,6 +238,9 @@ char *elf_dwarf_get_class_method_linkagename(char *classname, char *methodname)
 		if (strcmp(obj->info.typename, classname) != 0) {
 			continue;
 		}
+		if (obj->members == NULL) {
+			continue;
+		}
 		for (j = 0; j < obj->members->current_array_size; j++) {
 			member = (DwarfDataStructMember *)obj->members->data[j];
 			if (strcmp(member->name, methodname) != 0) {
