@@ -58,6 +58,11 @@ const MachineProgram *athrill_current_program(void)
 	return AthrillMachine::current().program();
 }
 
+uint32 athrill_machine_index(void *machine)
+{
+	return static_cast<AthrillMachine *>(machine)->index();
+}
+
 Std_ReturnType athrill_machine_get_devcfg_string(void *machine, const char *key, char **value, std_bool echo)
 {
 	return static_cast<AthrillMachine *>(machine)->config.get_devcfg_string(key, value, echo != FALSE);
@@ -190,6 +195,7 @@ AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, Mach
 	}
 
 	Handle machine(&process_machine);
+	machine->machine_index = 0U;
 	(void)athrill_exchange_thread_machine(machine.get());
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	machine->mpu() = athrill_initial_mpu_address_map;

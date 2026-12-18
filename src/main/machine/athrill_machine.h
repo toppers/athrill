@@ -49,6 +49,7 @@ public:
 	// Section and DWARF tables borrow the ELF buffer in options.load_file,
 	// including across a Hakoniwa reload, which restores guest bytes.
 	static Handle create(const CmdOptionType &options, MachineError &error);
+	uint32 index() const { return machine_index; }
 	static void set_terminate_machine(AthrillMachine *machine);
 	int register_device_cleanup(void (*cleanup)(void *), void *context);
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
@@ -80,6 +81,7 @@ private:
 	AthrillMachine() = default;
 	~AthrillMachine() = default;
 	static AthrillMachine process_machine;
+	uint32 machine_index = 0U;
 	static void cleanup_device_at_exit();
 	void (*device_cleanup)(void *) = nullptr;
 	void *device_cleanup_context = nullptr;

@@ -80,6 +80,7 @@ extern Std_ReturnType cpuemu_get_devcfg_value(const char* key, uint32 *value);
 extern Std_ReturnType cpuemu_get_devcfg_value_hex(const char* key, uint32 *value);
 extern Std_ReturnType cpuemu_get_devcfg_string(const char* key, char **value);
 /* The machine handle is borrowed from the caller. */
+uint32 athrill_machine_index(void *machine);
 Std_ReturnType athrill_machine_get_devcfg_string(void *machine, const char *key, char **value, std_bool echo);
 Std_ReturnType athrill_machine_get_devcfg_value(void *machine, const char *key, uint32 *value);
 Std_ReturnType athrill_machine_get_devcfg_value_hex(void *machine, const char *key, uint32 *value);
