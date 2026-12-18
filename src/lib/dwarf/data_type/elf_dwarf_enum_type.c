@@ -43,7 +43,11 @@ void elf_dwarf_build_enum_type_from(DwarfDataTypeState *state, ElfDwarfDieType *
 		}
 	}
 
-	for (i = 0; i < die->children->current_array_size; i++) {
+	/*
+	 * An enumeration without enumerators (e.g. C++ "enum class E : int {};"
+	 * or the opaque declaration "enum class E : int;") has no children.
+	 */
+	for (i = 0; (die->children != NULL) && (i < die->children->current_array_size); i++) {
 		DwarfDataEnumMember mem;
 		mem.name = NULL;
 		mem.const_value = 0;

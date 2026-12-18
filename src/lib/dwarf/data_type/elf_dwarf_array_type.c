@@ -76,7 +76,7 @@ void elf_dwarf_build_array_type_from(DwarfDataTypeState *state, ElfDwarfDieType 
 		}
 	}
 	//配列サイズ
-	for (i = 0; i < die->children->current_array_size; i++) {
+	for (i = 0; (die->children != NULL) && (i < die->children->current_array_size); i++) {
 		ElfDwarfDieType *member = (ElfDwarfDieType*)die->children->data[i];
 		if (member->abbrev_info->tag != DW_TAG_subrange_type) {
 			continue;

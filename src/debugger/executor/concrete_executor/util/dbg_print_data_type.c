@@ -163,7 +163,8 @@ static void print_struct_type_data(PrintControlType *ctrl, DwarfDataStructType *
 	int i;
 
 	printf("struct %s { \n", type->info.typename);
-	for (i = 0; i < type->members->current_array_size; i++) {
+	/* members is NULL for a struct without data members (e.g. only member functions) */
+	for (i = 0; (type->members != NULL) && (i < type->members->current_array_size); i++) {
 		DwarfDataStructMember *memp = (DwarfDataStructMember *)type->members->data[i];
 		print_space(ctrl);
 		printf("%s = ", memp->name);
@@ -363,7 +364,8 @@ static void print_enum_type_data(PrintControlType *ctrl, DwarfDataEnumulatorType
 		return;
 	}
 
-	for (i = 0; i < type->members->current_array_size; i++) {
+	/* members is NULL for an enumeration without enumerators */
+	for (i = 0; (type->members != NULL) && (i < type->members->current_array_size); i++) {
 		memp = (DwarfDataEnumMember *)type->members->data[i];
 		if (memp->const_value == value) {
 			printf("%s.%s(%d)", type->info.typename, memp->name, memp->const_value);
