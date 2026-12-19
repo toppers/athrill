@@ -1,6 +1,8 @@
-# JIT experiment (branch experiment/jit)
+# JIT experiment and target integration
 
-This is a throw-away experiment. It is not built unless `ATHRILL_ENABLE_JIT=ON`.
+The block JIT is an optional, experimental capability integrated into the
+Athrill core and supported by the STM32 and RISC-V targets. It is not built
+unless `ATHRILL_ENABLE_JIT=ON`.
 
 ## What the core provides
 
@@ -63,11 +65,30 @@ Results on 2026-11-09 with sljit 23d64b7:
 - Mutation check: 9 of 9 faults caught.
 - The STM32 target built against this core with the option OFF: 694 of 694 ctest pass.
 
-## Next (not started)
+## RISC-V target integration
 
-RISC-V target:
+The RV64 target uses the common JIT builder and cache. The core part was merged
+in [athrill #94](https://github.com/toppers/athrill/pull/94) and the RISC-V part
+in [athrill-target-riscv #19](https://github.com/hakoniwalab/athrill-target-riscv/pull/19).
 
-1. Build blocks from the existing `build_block()`.
-2. Make the integer arithmetic native and call the rest.
-3. Compare JIT ON and OFF on Erbium: the instruction count (minstret) and the flight logs must be identical.
-4. Then measure the RTF.
+- Integer ALU and shifts, AUIPC, loads and stores through the PMP-permitted
+  memory window, branches, JAL/JALR and FLW/FSW become host code. Other
+  instructions call the existing interpreter functions.
+- Blocks use direct chaining and an indirect PC table.
+- Build with `ATHRILL_ENABLE_JIT=ON` and turn it on per run with
+  `DEVICE_CONFIG_RISCV_JIT 1` (0 or absent selects the interpreter).
+- [The differential test](https://github.com/hakoniwalab/athrill-target-riscv/blob/main/test/jit_diff_test.c)
+  (ctest `athrill-jit-diff`) runs the interpreter and the JIT on the same hart
+  state, clock and memory and compares them. Seven deliberate faults were caught.
+
+Result recorded in athrill-target-riscv #19 on 2026-11-10 (Apple M2 Pro, the
+same PX4 `aifoundry_erbium_mavlink` ELF, 15 virtual seconds, sljit 23d64b7):
+
+| Mode | Host time | Real-time factor |
+| --- | ---: | ---: |
+| Interpreter | 9.7 s | 1.55 |
+| JIT | 3.3 s | 4.5 |
+
+Both runs printed the same guest console bytes and retired the same
+1,493,367,748 instructions (counted by the emulator). Full flight logs were not
+compared.
