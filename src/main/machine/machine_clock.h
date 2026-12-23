@@ -8,12 +8,15 @@ extern "C" {
 #include "cpu.h"
 #include "std_device_ops.h"
 #include "console_input_buffer.h"
+#include "athrill_core_scheduler.h"
 }
 #include "console_input.h"
 
 class alignas(128) MachineClock final {
 public:
 	std_bool run_batch(CpuType &cpu);
+	std_bool run_round(CpuType &cpu);
+	void reset_cores() { scheduler = {}; }
 	void start_timing() { real_time_start = std::chrono::steady_clock::now(); }
 	void pace_real_time(uint64 clock, uint32 cpu_freq);
 	void report_progress(uint64 clock, uint32 cpu_freq);
@@ -42,7 +45,11 @@ public:
 	uint32 progress_msec = 0U;
 
 private:
+	uint64 batch_budget() const;
+	void stop_cpu(CpuType &cpu, CoreIdType id);
+
 	uint64 end_clock = 0U;
+	AthrillCoreScheduler scheduler{};
 	std::chrono::steady_clock::time_point real_time_start{};
 	uint64 real_time_next_clock = 0U;
 	uint64 progress_next_clock = 0U;
