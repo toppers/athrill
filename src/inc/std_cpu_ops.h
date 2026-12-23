@@ -42,5 +42,17 @@ typedef enum {
 extern Std_ReturnType cpu_supply_clocks_in_order(CoreIdType core_id, uint64 max_clocks, uint64 order_limit,
 	uint64 *clock, uint64 *executed, CpuBatchEndType *end);
 extern std_bool cpu_is_woken(CoreIdType core_id);
+#ifdef ATHRILL_ENABLE_PARALLEL_CORES
+/*
+ * The same while other cores run in other threads (src/main/athrill_core_parallel.h).
+ * The core stops before each instruction that depends on the order of the
+ * clocks, or that reads or changes what belongs to another core and is not
+ * the guest's memory. It then runs with cpu_supply_clocks_in_order(), alone.
+ */
+extern Std_ReturnType cpu_supply_clocks_in_parallel(CoreIdType core_id, uint64 max_clocks, uint64 *clock,
+	uint64 *executed, CpuBatchEndType *end);
+/* Before the first instruction of the run: cpu_supply_clocks_in_parallel() will be used. */
+extern void cpu_prepare_parallel(void);
+#endif
 
 #endif /* _STD_CPU_OPS_H_ */

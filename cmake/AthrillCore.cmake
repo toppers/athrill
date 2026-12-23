@@ -25,6 +25,17 @@ if(NOT ATHRILL_ADDRESS_WIDTH STREQUAL "32" AND
         "ATHRILL_ADDRESS_WIDTH must be 32 or 64 (got: ${ATHRILL_ADDRESS_WIDTH})")
 endif()
 
+# A thread for each core of a machine, with DEBUG_FUNC_PARALLEL_CORES 1
+# (src/main/athrill_core_parallel.h). A target that can do it sets
+# ATHRILL_TARGET_SUPPORTS_PARALLEL_CORES; with the option OFF nothing is built.
+option(ATHRILL_ENABLE_PARALLEL_CORES "Offer to run the cores of a machine in threads of their own" OFF)
+if(ATHRILL_ENABLE_PARALLEL_CORES)
+    if(NOT ATHRILL_TARGET_SUPPORTS_PARALLEL_CORES OR ATHRILL_ENABLE_MULTI_INSTANCE OR WIN32)
+        message(FATAL_ERROR "ATHRILL_ENABLE_PARALLEL_CORES needs a target that supports it, one machine and POSIX threads")
+    endif()
+    add_compile_definitions(ATHRILL_ENABLE_PARALLEL_CORES)
+endif()
+
 # Link-time optimisation lets the compiler inline across Athrill's static
 # libraries (CPU, bus, MPU, devices); about 13% faster on the V850E2M
 # target. Enabled when the toolchain supports it (MSVC uses /GL and /LTCG).
@@ -136,6 +147,9 @@ set(ATHRILL_MAIN_SOURCES
     "${ATHRILL_SRC_DIR}/debugger/executor/cpu_control/dbg_cpu_control.c"
     "${ATHRILL_SRC_DIR}/debugger/executor/cpu_control/dbg_cpu_thread_control.c"
 )
+if(ATHRILL_ENABLE_PARALLEL_CORES)
+    list(APPEND ATHRILL_MAIN_SOURCES "${ATHRILL_SRC_DIR}/main/athrill_core_parallel.c")
+endif()
 if(ATHRILL_ENABLE_MULTI_INSTANCE AND ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE AND NOT WIN32)
     list(APPEND ATHRILL_MAIN_SOURCES
         "${ATHRILL_SRC_DIR}/main/console_endpoint.cpp"

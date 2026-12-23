@@ -396,6 +396,37 @@ std_bool MachineClock::run_round(CpuType &cpu)
 	}
 	return halted;
 }
+
+#ifdef ATHRILL_ENABLE_PARALLEL_CORES
+/* DEBUG_FUNC_PARALLEL_CORES 1 */
+void MachineClock::start_parallel_cores(const CpuType &cpu)
+{
+	static const AthrillCoreParallelOps ops = { { run_core, cpu_is_halt, cpu_is_woken }, cpu_supply_clocks_in_parallel };
+
+	parallel = athrill_core_parallel_create(cpu.core_id_num, &ops);
+	if (parallel == nullptr) {
+		std::cout << "ERROR: cannot start a thread for each core\n";
+		exit(1);
+	}
+	cpu_prepare_parallel();
+	fprintf(stderr, "INFO: %u cores in threads of their own: two runs are not the same\n", cpu.core_id_num);
+}
+
+std_bool MachineClock::run_parallel_round(CpuType &cpu)
+{
+	const uint64 budget = batch_budget();
+	std_bool halted = FALSE;
+	CoreIdType id = 0U;
+
+	scheduler.core_num = cpu.core_id_num;
+	if ((athrill_core_parallel_round(parallel, &scheduler, (budget > 1U) ? budget : 1U, &device_clock.clock, &halted, &id)
+			!= STD_E_OK) && (cpu_illegal_access(id) == FALSE)) {
+		stop_cpu(cpu, id);
+		return TRUE;
+	}
+	return halted;
+}
+#endif
 #endif
 
 static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu, int core_id_num,
@@ -431,7 +462,11 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 
 #ifdef ATHRILL_TARGET_MULTI_CORE_BATCH
 	if ((core_id_num > 1) && (clock.max_batch_clocks > 1U)) {
+#ifdef ATHRILL_ENABLE_PARALLEL_CORES
+		is_halt = (clock.parallel != nullptr) ? clock.run_parallel_round(cpu) : clock.run_round(cpu);
+#else
 		is_halt = clock.run_round(cpu);
+#endif
 		device_clock.is_halt = is_halt;
 		return is_halt;
 	}
@@ -649,6 +684,17 @@ void *cpuemu_thread_run(void* arg)
 	if ((clock.max_batch_clocks == 0U) || (clock.max_batch_clocks > ATHRILL_TARGET_BATCH_CLOCKS)) {
 		clock.max_batch_clocks = ATHRILL_TARGET_BATCH_CLOCKS;
 	}
+#ifdef ATHRILL_ENABLE_PARALLEL_CORES
+	uint32 parallel_cores = 0U;
+
+	(void)config.get_devcfg_value("DEBUG_FUNC_PARALLEL_CORES", &parallel_cores);
+	if ((parallel_cores == 1U) && (core_id_num > 1) && (clock.max_batch_clocks > 1U) && (config.is_cui_mode == FALSE)) {
+		clock.start_parallel_cores(cpu);
+	}
+	else if (parallel_cores != 0U) {
+		fprintf(stderr, "WARNING: DEBUG_FUNC_PARALLEL_CORES is for several cores without the debugger: not used\n");
+	}
+#endif
 	config.set_debug_romdata();
 
 	/*

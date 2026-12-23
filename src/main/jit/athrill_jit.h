@@ -166,6 +166,12 @@ void athrill_jit_store_host(AthrillJitBuilder *b, AthrillJitOperand src, Athrill
 			    AthrillJitOperand bias, uint8 size);
 
 /*
+ * Other threads see every access to host memory before it earlier than every
+ * one after it, loads and stores.
+ */
+void athrill_jit_memory_barrier(AthrillJitBuilder *b);
+
+/*
  * A direct-mapped table in the core's structure, looked up by an address: a
  * target's TLB. The entry of an address is at
  *     core + entries + ((address >> address_shift) & offset_mask)

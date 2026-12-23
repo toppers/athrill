@@ -649,6 +649,16 @@ void athrill_jit_load_host(AthrillJitBuilder *b, AthrillJitOperand dst, AthrillJ
 	sljit_emit_op1(b->c, SLJIT_MOV, d, dw, SLJIT_R1, 0);
 }
 
+void athrill_jit_memory_barrier(AthrillJitBuilder *b)
+{
+	if (b->failed) {
+		return;
+	}
+	if (sljit_emit_op0(b->c, SLJIT_MEMORY_BARRIER) == SLJIT_ERR_UNSUPPORTED) {
+		fail(b, "memory_barrier: the host has none");
+	}
+}
+
 void athrill_jit_store_host(AthrillJitBuilder *b, AthrillJitOperand src, AthrillJitOperand addr,
 			    AthrillJitOperand bias, uint8 size)
 {

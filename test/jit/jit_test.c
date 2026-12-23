@@ -402,6 +402,45 @@ static void test_host_memory(void)
 	CHECK(athrill_jit_builder_finish(b) == NULL, "store_host: 4-byte address refused");
 }
 
+/*
+ * The barrier is real code and leaves everything as it is. That it makes an
+ * order is seen by a target whose cores have threads (Armv8-A: test/order).
+ */
+static void test_memory_barrier(void)
+{
+	AthrillJitCode *code[2];
+	AthrillJitBuilder *b;
+	HostCore core;
+	uint64 mem[2] = { 0x1122334455667788ULL, 0U };
+	uint32 with;
+
+	for (with = 0U; with < 2U; with++) {
+		b = athrill_jit_builder_create();
+		athrill_jit_mov(b, athrill_jit_temp(0U, 8U), athrill_jit_core(offsetof(HostCore, addr), 8));
+		athrill_jit_load_host(b, athrill_jit_temp(1U, 8U), athrill_jit_temp(0U, 8U),
+				      athrill_jit_core(offsetof(HostCore, bias), 8), 8U, FALSE);
+		if (with != 0U) {
+			athrill_jit_memory_barrier(b);
+		}
+		athrill_jit_mov(b, athrill_jit_core(offsetof(HostCore, loaded), 8), athrill_jit_temp(1U, 8U));
+		athrill_jit_store_host(b, athrill_jit_core(offsetof(HostCore, value), 8), athrill_jit_temp(0U, 8U),
+				       athrill_jit_core(offsetof(HostCore, bias), 8), 8U);
+		code[with] = athrill_jit_builder_finish(b);
+		CHECK(code[with] != NULL, "memory_barrier: no code (%s)", athrill_jit_last_error());
+	}
+	if ((code[0] != NULL) && (code[1] != NULL)) {
+		CHECK(athrill_jit_code_size(code[1]) > athrill_jit_code_size(code[0]), "memory_barrier: no instruction");
+		memset(&core, 0, sizeof(core));
+		core.bias = (uint64)(uintptr_t)mem;
+		core.value = 77U;
+		(void)athrill_jit_code_run(code[1], &core, NULL);
+		CHECK(core.loaded == 0x1122334455667788ULL, "memory_barrier: loaded 0x%llx", (unsigned long long)core.loaded);
+		CHECK(mem[0] == 77U, "memory_barrier: stored 0x%llx", (unsigned long long)mem[0]);
+	}
+	athrill_jit_code_free(code[0]);
+	athrill_jit_code_free(code[1]);
+}
+
 /* temporaries: values in host registers, kept across a call */
 typedef struct {
 	uint64 a;
@@ -1728,6 +1767,7 @@ int main(void)
 	printf("  alu: %d checks so far\n", checks);
 	test_mov();
 	test_host_memory();
+	test_memory_barrier();
 	test_temps();
 	test_chain();
 	test_chain_indirect();
