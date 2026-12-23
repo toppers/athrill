@@ -9,6 +9,9 @@ extern "C" {
 #include "std_device_ops.h"
 #include "console_input_buffer.h"
 #include "athrill_core_scheduler.h"
+#ifdef ATHRILL_ENABLE_PARALLEL_CORES
+#include "athrill_core_parallel.h"
+#endif
 }
 #include "console_input.h"
 
@@ -16,6 +19,11 @@ class alignas(128) MachineClock final {
 public:
 	std_bool run_batch(CpuType &cpu);
 	std_bool run_round(CpuType &cpu);
+#ifdef ATHRILL_ENABLE_PARALLEL_CORES
+	void start_parallel_cores(const CpuType &cpu);
+	std_bool run_parallel_round(CpuType &cpu);
+	AthrillCoreParallel *parallel = nullptr;	/* the cores have threads of their own */
+#endif
 	void reset_cores() { scheduler = {}; }
 	void start_timing() { real_time_start = std::chrono::steady_clock::now(); }
 	void pace_real_time(uint64 clock, uint32 cpu_freq);
