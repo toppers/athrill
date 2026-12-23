@@ -58,6 +58,7 @@ struct AthrillJitBuilder {
 	AthrillJitLabel *exit_label;
 	/* right after the prologue: where a linked exit of another block enters */
 	struct sljit_label *chain_entry;
+	struct sljit_label *near_entry;	/* NULL: the chain entry */
 	AthrillJitChainSlot *slots;
 	struct sljit_label *stub_labels[JIT_CHAIN_SLOTS_MAX];
 	uint32 slot_num;
@@ -67,6 +68,7 @@ struct AthrillJitCode {
 	AthrillJitState *state;
 	void *entry;
 	void *chain_entry;
+	void *near_entry;
 	uint32 size;
 	AthrillJitChainSlot *slots;
 	uint32 slot_num;
@@ -580,8 +582,15 @@ static sljit_s32 host_move_of(uint8 size, std_bool sign_extend)
 	}
 }
 
-/* R0 = addr + bias (both 8 bytes). */
-static std_bool host_address(AthrillJitBuilder *b, AthrillJitOperand addr, AthrillJitOperand bias)
+static void bind_jump(AthrillJitBuilder *b, AthrillJitLabel *label, struct sljit_jump *jump);
+
+static std_bool is_register(sljit_s32 arg)
+{
+	return ((arg & SLJIT_MEM) == 0) && (arg != SLJIT_IMM);
+}
+
+/* The sljit operand for host memory at (addr + bias); it may use R0. */
+static std_bool host_address(AthrillJitBuilder *b, AthrillJitOperand addr, AthrillJitOperand bias, sljit_s32 *mem, sljit_sw *memw)
 {
 	sljit_s32 s1;
 	sljit_sw s1w;
@@ -599,7 +608,13 @@ static std_bool host_address(AthrillJitBuilder *b, AthrillJitOperand addr, Athri
 	if (!to_sljit(b, addr, &s1, &s1w) || !to_sljit(b, bias, &s2, &s2w)) {
 		return FALSE;
 	}
+	*memw = 0;
+	if (is_register(s1) && is_register(s2)) {
+		*mem = SLJIT_MEM2(s1, s2);
+		return TRUE;
+	}
 	sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R0, 0, s1, s1w, s2, s2w);
+	*mem = SLJIT_MEM1(SLJIT_R0);
 	return TRUE;
 }
 
@@ -608,6 +623,8 @@ void athrill_jit_load_host(AthrillJitBuilder *b, AthrillJitOperand dst, AthrillJ
 {
 	sljit_s32 d;
 	sljit_sw dw;
+	sljit_s32 mem;
+	sljit_sw memw;
 	sljit_s32 move = host_move_of(size, sign_extend);
 
 	if (b->failed) {
@@ -621,10 +638,14 @@ void athrill_jit_load_host(AthrillJitBuilder *b, AthrillJitOperand dst, AthrillJ
 		fail(b, "load_host: the destination must be an 8-byte CORE, CTX or ABS field");
 		return;
 	}
-	if (!to_sljit(b, dst, &d, &dw) || !host_address(b, addr, bias)) {
+	if (!to_sljit(b, dst, &d, &dw) || !host_address(b, addr, bias, &mem, &memw)) {
 		return;
 	}
-	sljit_emit_op1(b->c, move, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_R0), 0);
+	if (is_register(d)) {
+		sljit_emit_op1(b->c, move, d, dw, mem, memw);
+		return;
+	}
+	sljit_emit_op1(b->c, move, SLJIT_R1, 0, mem, memw);
 	sljit_emit_op1(b->c, SLJIT_MOV, d, dw, SLJIT_R1, 0);
 }
 
@@ -633,6 +654,8 @@ void athrill_jit_store_host(AthrillJitBuilder *b, AthrillJitOperand src, Athrill
 {
 	sljit_s32 s;
 	sljit_sw sw;
+	sljit_s32 mem;
+	sljit_sw memw;
 	sljit_s32 move = host_move_of(size, FALSE);
 
 	if (b->failed) {
@@ -646,15 +669,54 @@ void athrill_jit_store_host(AthrillJitBuilder *b, AthrillJitOperand src, Athrill
 		fail(b, "store_host: the source is narrower than size");
 		return;
 	}
-	if (!to_sljit(b, src, &s, &sw)) {
+	if (!to_sljit(b, src, &s, &sw) || !host_address(b, addr, bias, &mem, &memw)) {
 		return;
 	}
-	/* the value first: R0 is the address */
-	sljit_emit_op1(b->c, (size == 8U) ? SLJIT_MOV : SLJIT_MOV32, SLJIT_R1, 0, s, sw);
-	if (!host_address(b, addr, bias)) {
+	if (!is_register(s)) {
+		sljit_emit_op1(b->c, (size == 8U) ? SLJIT_MOV : SLJIT_MOV32, SLJIT_R1, 0, s, sw);
+		s = SLJIT_R1;
+	}
+	sljit_emit_op1(b->c, move, mem, memw, s, 0);
+}
+
+static std_bool is_temp(AthrillJitOperand op)
+{
+	return (op.kind == ATHRILL_JIT_OPERAND_TEMP) && (op.width == 8U);
+}
+
+void athrill_jit_look_up(AthrillJitBuilder *b, AthrillJitOperand dst, AthrillJitOperand address,
+			 const AthrillJitTable *table, AthrillJitLabel *miss)
+{
+	sljit_s32 d;
+	sljit_s32 a;
+	sljit_sw unused;
+
+	if (b->failed) {
 		return;
 	}
-	sljit_emit_op1(b->c, move, SLJIT_MEM1(SLJIT_R0), 0, SLJIT_R1, 0);
+	if (!is_temp(dst) || !is_temp(address) || (dst.value == address.value)) {
+		fail(b, "look_up: dst and address must be two 8-byte TEMPs");
+		return;
+	}
+	if ((table->compared == 0U) || (miss == NULL)) {
+		fail(b, "look_up: no bits to compare, or a NULL label");
+		return;
+	}
+	if (!to_sljit(b, dst, &d, &unused) || !to_sljit(b, address, &a, &unused)) {
+		return;
+	}
+	/* R0 = the entry minus entries, R1 = tag xor address */
+	sljit_emit_op2(b->c, SLJIT_LSHR, SLJIT_R0, 0, a, 0, SLJIT_IMM, (sljit_sw)table->address_shift);
+	sljit_emit_op2(b->c, SLJIT_AND, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, (sljit_sw)table->offset_mask);
+	sljit_emit_op2(b->c, SLJIT_ADD, SLJIT_R0, 0, SLJIT_R0, 0, JIT_REG_CORE, 0);
+	sljit_emit_op1(b->c, SLJIT_MOV, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_R0), (sljit_sw)table->entries + (sljit_sw)table->tag);
+	sljit_emit_op2(b->c, SLJIT_XOR, SLJIT_R1, 0, SLJIT_R1, 0, a, 0);
+	if (table->maximum != 0U) {
+		bind_jump(b, miss, sljit_emit_cmp(b->c, SLJIT_GREATER, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)table->maximum));
+	}
+	sljit_emit_op2u(b->c, SLJIT_AND | SLJIT_SET_Z, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)table->compared);
+	bind_jump(b, miss, sljit_emit_jump(b->c, SLJIT_NOT_ZERO));
+	sljit_emit_op1(b->c, SLJIT_MOV, d, 0, SLJIT_MEM1(SLJIT_R0), (sljit_sw)table->entries + (sljit_sw)table->bias);
 }
 
 void athrill_jit_count(AthrillJitBuilder *b, uint32 n)
@@ -967,19 +1029,41 @@ uint64 athrill_jit_chain_tag(const AthrillJitChainSlot *slot)
 	return slot->tag;
 }
 
-void athrill_jit_chain_link(AthrillJitChainSlot *slot, const AthrillJitCode *next)
+void athrill_jit_near_entry(AthrillJitBuilder *b)
 {
-	if ((slot == NULL) || (next == NULL) || (slot->state != next->state)) {
+	if (b->failed) {
 		return;
 	}
+	b->near_entry = sljit_emit_label(b->c);
+}
+
+static void link_slot(AthrillJitChainSlot *slot, const AthrillJitCode *next, void *entry)
+{
 	AthrillJitState *state = next->state;
-	slot->target = next->chain_entry;
+
+	slot->target = entry;
 	if (!slot->linked) {
 		slot->linked = TRUE;
 		slot->next_linked = state->linked_slots;
 		state->linked_slots = slot;
 		state->linked_num++;
 	}
+}
+
+void athrill_jit_chain_link(AthrillJitChainSlot *slot, const AthrillJitCode *next)
+{
+	if ((slot == NULL) || (next == NULL) || (slot->state != next->state)) {
+		return;
+	}
+	link_slot(slot, next, next->chain_entry);
+}
+
+void athrill_jit_chain_link_near(AthrillJitChainSlot *slot, const AthrillJitCode *next)
+{
+	if ((slot == NULL) || (next == NULL) || (slot->state != next->state)) {
+		return;
+	}
+	link_slot(slot, next, next->near_entry);
 }
 
 void athrill_jit_chain_unlink_all(void)
@@ -1120,6 +1204,10 @@ AthrillJitCode *athrill_jit_builder_finish(AthrillJitBuilder *b)
 	code->state = b->state;
 	code->entry = entry;
 	code->chain_entry = (void *)sljit_get_label_addr(b->chain_entry);
+	code->near_entry = code->chain_entry;
+	if (b->near_entry != NULL) {
+		code->near_entry = (void *)sljit_get_label_addr(b->near_entry);
+	}
 	code->size = (uint32)sljit_get_generated_code_size(b->c);
 	code->slots = b->slots;
 	code->slot_num = b->slot_num;

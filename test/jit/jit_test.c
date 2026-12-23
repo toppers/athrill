@@ -687,6 +687,148 @@ typedef struct {
 	uint32 taken;
 } CondCore;
 
+/* a table in the core's structure: the target's TLB */
+#define TABLE_ENTRIES 8U
+#define TABLE_PAGE 64U
+
+typedef struct {
+	uint64 unused;
+	uint64 tag;
+	uint64 bias;
+	uint64 unused2;
+} TableEntry;
+
+typedef struct {
+	uint64 address;
+	uint64 value;
+	uint64 missed;
+	TableEntry entries[TABLE_ENTRIES];
+} TableCore;
+
+static AthrillJitCode *table_block(uint64 compared, uint64 maximum)
+{
+	AthrillJitBuilder *b = athrill_jit_builder_create();
+	AthrillJitLabel *miss = athrill_jit_label_new(b);
+	AthrillJitTable table;
+
+	table.entries = offsetof(TableCore, entries);
+	table.address_shift = 1U;	/* 64 bytes of page, 32 of entry */
+	table.offset_mask = (TABLE_ENTRIES - 1U) * sizeof(TableEntry);
+	table.tag = offsetof(TableEntry, tag);
+	table.bias = offsetof(TableEntry, bias);
+	table.compared = compared;
+	table.maximum = maximum;
+	athrill_jit_mov(b, athrill_jit_temp(0, 8), athrill_jit_core(offsetof(TableCore, address), 8));
+	athrill_jit_look_up(b, athrill_jit_temp(1, 8), athrill_jit_temp(0, 8), &table, miss);
+	athrill_jit_load_host(b, athrill_jit_temp(0, 8), athrill_jit_temp(0, 8), athrill_jit_temp(1, 8), 4U, FALSE);
+	athrill_jit_mov(b, athrill_jit_core(offsetof(TableCore, value), 8), athrill_jit_temp(0, 8));
+	athrill_jit_exit(b);
+	athrill_jit_label_place(b, miss);
+	athrill_jit_mov(b, athrill_jit_core(offsetof(TableCore, missed), 8), athrill_jit_imm(1));
+	return athrill_jit_builder_finish(b);
+}
+
+static void test_look_up(void)
+{
+	static uint8 mem[TABLE_ENTRIES * TABLE_PAGE];
+	const uint64 aligned = ~(uint64)(TABLE_PAGE - 1U) | 3U;	/* the page, and a multiple of 4 */
+	const uint64 page = ~(uint64)(TABLE_PAGE - 1U);
+	AthrillJitCode *code[2];
+	AthrillJitBuilder *b;
+	AthrillJitTable table;
+	TableCore core;
+	uint64 entry_page;
+	uint32 index;
+	uint32 offset;
+	uint32 kind;
+	uint32 want;
+	int hit;
+	int n;
+
+	code[0] = table_block(aligned, 0U);
+	code[1] = table_block(page, TABLE_PAGE - 4U);
+	CHECK((code[0] != NULL) && (code[1] != NULL), "look_up: no code (%s)", athrill_jit_last_error());
+	if ((code[0] == NULL) || (code[1] == NULL)) {
+		return;
+	}
+	for (index = 0U; index < sizeof(mem); index++) {
+		mem[index] = (uint8)rnd();
+	}
+	for (n = 0; n < 4000; n++) {
+		index = (uint32)(rnd() % TABLE_ENTRIES);
+		offset = (uint32)(rnd() % TABLE_PAGE);
+		kind = (uint32)(rnd() % 2U);
+		entry_page = ((rnd() % 5U) * TABLE_ENTRIES + index) * TABLE_PAGE;
+		if ((n % 3) == 0) {
+			entry_page |= 0x8000000000000000ULL;
+		}
+		memset(&core, 0, sizeof(core));
+		core.entries[index].tag = entry_page;
+		core.entries[index].bias = (uint64)(uintptr_t)&mem[index * TABLE_PAGE] - entry_page;
+		core.address = entry_page + offset;
+		hit = (kind == 0U) ? ((offset % 4U) == 0U) : (offset <= (TABLE_PAGE - 4U));
+		if ((n % 4) == 0) {	/* another page with the same entry */
+			core.address ^= (uint64)(TABLE_ENTRIES * TABLE_PAGE) << (rnd() % 40U);
+			hit = 0;
+		}
+		(void)athrill_jit_code_run(code[kind], &core, NULL);
+		memcpy(&want, &mem[(index * TABLE_PAGE) + ((offset <= (TABLE_PAGE - 4U)) ? offset : 0U)], 4U);
+		CHECK((core.missed == (hit ? 0U : 1U)) && (core.value == (hit ? want : 0U)),
+		      "look_up kind %u, page %llx, address %llx: missed %llu", kind, (unsigned long long)entry_page,
+		      (unsigned long long)core.address, (unsigned long long)core.missed);
+	}
+	athrill_jit_code_free(code[0]);
+	athrill_jit_code_free(code[1]);
+	/* invalid descriptions */
+	memset(&table, 0, sizeof(table));
+	table.compared = page;
+	b = athrill_jit_builder_create();
+	athrill_jit_look_up(b, athrill_jit_temp(0, 8), athrill_jit_temp(0, 8), &table, athrill_jit_label_new(b));
+	CHECK(athrill_jit_builder_finish(b) == NULL, "look_up: one TEMP for both refused");
+	b = athrill_jit_builder_create();
+	athrill_jit_look_up(b, athrill_jit_temp(1, 8), athrill_jit_temp(0, 8), &table, NULL);
+	CHECK(athrill_jit_builder_finish(b) == NULL, "look_up: NULL label refused");
+}
+
+/* the near entry goes round the entry checks */
+static void test_chain_near(void)
+{
+	AthrillJitCode *a = chain_block_a();
+	AthrillJitCode *plain = chain_block_b();
+	AthrillJitBuilder *b = athrill_jit_builder_create();
+	AthrillJitCode *near_code;
+	AthrillJitChainSlot *slot;
+	ChainCore core;
+	uint64 done;
+
+	athrill_jit_exit_if(b, ATHRILL_JIT_GTU, athrill_jit_done(), athrill_jit_core(offsetof(ChainCore, limit), 8));
+	athrill_jit_near_entry(b);
+	athrill_jit_count(b, 3U);
+	near_code = athrill_jit_builder_finish(b);
+	CHECK((a != NULL) && (plain != NULL) && (near_code != NULL), "near: no code (%s)", athrill_jit_last_error());
+	if ((a == NULL) || (plain == NULL) || (near_code == NULL)) {
+		return;
+	}
+	memset(&core, 0, sizeof(core));	/* limit 0: the entry check exits */
+	(void)athrill_jit_code_run(a, &core, NULL);
+	slot = (AthrillJitChainSlot *)(uintptr_t)core.slot;
+	athrill_jit_chain_link(slot, near_code);
+	done = athrill_jit_code_run(a, &core, NULL);
+	CHECK(done == 2U, "near: the chain entry checks (done %llu)", (unsigned long long)done);
+	athrill_jit_chain_link_near(slot, near_code);
+	CHECK(athrill_jit_chain_links() == 1U, "near: listed once");
+	done = athrill_jit_code_run(a, &core, NULL);
+	CHECK(done == 5U, "near: the near entry does not (done %llu)", (unsigned long long)done);
+	athrill_jit_chain_link_near(slot, plain);
+	done = athrill_jit_code_run(a, &core, NULL);
+	CHECK(done == 2U, "near: without a mark it is the chain entry (done %llu)", (unsigned long long)done);
+	athrill_jit_code_free(near_code);
+	done = athrill_jit_code_run(a, &core, NULL);
+	CHECK((done == 2U) && (athrill_jit_chain_links() == 0U), "near: a free unlinks");
+	athrill_jit_code_free(a);
+	athrill_jit_code_free(plain);
+}
+
 static int ref_cond(AthrillJitCond cond, uint64 a, uint64 c, int width)
 {
 	sint64 sa;
@@ -1590,6 +1732,8 @@ int main(void)
 	test_chain();
 	test_chain_indirect();
 	test_domains();
+	test_look_up();
+	test_chain_near();
 	test_conditions();
 	test_set_if();
 	test_exit_if();
