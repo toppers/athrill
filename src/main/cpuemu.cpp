@@ -169,6 +169,7 @@ void cpuemu_reset(void)
 	auto &clock = AthrillMachine::current().clock;
 	auto &device_clock = clock.device_clock;
 	osdep_elaps_reset(&device_clock);
+	clock.reset_cores();
 	console_input_reset(&clock.console_input);
 	cpu_init();
 	device_reset(&virtual_cpu, &device_clock);
@@ -310,12 +311,11 @@ static inline Std_ReturnType cpu_supply_clocks_for(CpuType *, CoreIdType id, uin
 #endif
 #endif
 
-std_bool MachineClock::run_batch(CpuType &cpu)
+/* The clocks until the next device event, the end of the run or the longest batch */
+uint64 MachineClock::batch_budget() const
 {
-#if ATHRILL_TARGET_BATCH_CLOCKS > 1
 	const uint64 remaining = end_clock - device_clock.clock;
 	uint64 budget = max_batch_clocks;
-	uint64 n;
 
 	if (device_clock.min_intr_interval < budget) {
 		budget = device_clock.min_intr_interval;
@@ -323,19 +323,35 @@ std_bool MachineClock::run_batch(CpuType &cpu)
 	if (remaining < budget) {
 		budget = remaining;
 	}
+	return budget;
+}
+
+/* A core that cannot go on ends its machine. */
+void MachineClock::stop_cpu(CpuType &cpu, CoreIdType id)
+{
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (!is_process()) {
+		printf("CPU(pc=0x%" ATHRILL_ADDR_HEX_FORMAT ") Exception!!\n", cpu_get_pc(&cpu.cores[id].core));
+		failed = true;
+		return;
+	}
+#endif
+	std::cout << "CPU(pc=0x" << std::hex << cpu_get_pc(&cpu.cores[id].core) << std::dec << ") Exception!!\n";
+	fflush(stdout);
+	exit(1);
+}
+
+std_bool MachineClock::run_batch(CpuType &cpu)
+{
+#if ATHRILL_TARGET_BATCH_CLOCKS > 1
+	const uint64 budget = batch_budget();
+	uint64 n;
+
 	if (budget > 1U) {
 		if ((cpu_supply_clocks_for(&cpu, 0, budget - 1U, &device_clock.clock, &n) != STD_E_OK)
 			&& (cpu_illegal_access(0) == FALSE)) {
-#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
-			if (!is_process()) {
-				printf("CPU(pc=0x%" ATHRILL_ADDR_HEX_FORMAT ") Exception!!\n", cpu_get_pc(&cpu.cores[0].core));
-				failed = true;
-				return FALSE;
-			}
-#endif
-			std::cout << "CPU(pc=0x" << std::hex << cpu_get_pc(&cpu.cores[0].core) << std::dec << ") Exception!!\n";
-			fflush(stdout);
-			exit(1);
+			stop_cpu(cpu, 0);
+			return FALSE;
 		}
 	}
 	/*
@@ -348,6 +364,39 @@ std_bool MachineClock::run_batch(CpuType &cpu)
 	return FALSE;
 #endif
 }
+
+/*
+ * The same for several cores, when the target can run them in the order of
+ * their clocks: from the first instruction of the clock on, without a tick.
+ * TRUE: all of them are halted.
+ */
+#ifdef ATHRILL_TARGET_MULTI_CORE_BATCH
+#ifndef ATHRILL_TARGET_CORE_ROUND_CLOCKS
+#define ATHRILL_TARGET_CORE_ROUND_CLOCKS ATHRILL_TARGET_BATCH_CLOCKS
+#endif
+static Std_ReturnType run_core(CoreIdType id, uint64 max_clocks, uint64 order_limit, uint64 *clock, uint64 *executed,
+	CpuBatchEndType *end)
+{
+	cpu_set_current_core(id);
+	return cpu_supply_clocks_in_order(id, max_clocks, order_limit, clock, executed, end);
+}
+
+std_bool MachineClock::run_round(CpuType &cpu)
+{
+	static const AthrillCoreSchedulerOps ops = { run_core, cpu_is_halt, cpu_is_woken };
+	const uint64 budget = batch_budget();
+	std_bool halted = FALSE;
+	CoreIdType id = 0U;
+
+	scheduler.core_num = cpu.core_id_num;
+	if ((athrill_core_scheduler_round(&scheduler, &ops, (budget > 1U) ? budget : 1U, &device_clock.clock, &halted, &id)
+			!= STD_E_OK) && (cpu_illegal_access(id) == FALSE)) {
+		stop_cpu(cpu, id);
+		return TRUE;
+	}
+	return halted;
+}
+#endif
 
 static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu, int core_id_num,
 	const DbgCpuCallbackFuncEnableType &, SymbolState *)
@@ -379,6 +428,14 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 		&device_clock.min_intr_interval) == FALSE) {
 		return TRUE;
 	}
+
+#ifdef ATHRILL_TARGET_MULTI_CORE_BATCH
+	if ((core_id_num > 1) && (clock.max_batch_clocks > 1U)) {
+		is_halt = clock.run_round(cpu);
+		device_clock.is_halt = is_halt;
+		return is_halt;
+	}
+#endif
 
 	/**
 	 * CPU 実行
@@ -581,6 +638,12 @@ void *cpuemu_thread_run(void* arg)
 	(void)config.get_devcfg_value("DEBUG_FUNC_ENABLE_SKIP_CLOCK", (uint32*)&device_clock.enable_skip);
 	(void)config.get_devcfg_value("DEBUG_FUNC_REAL_TIME", &clock.real_time);
 	(void)config.get_devcfg_value("DEBUG_FUNC_PROGRESS_MSEC", &clock.progress_msec);
+#ifdef ATHRILL_TARGET_MULTI_CORE_BATCH
+	/* With several cores this is also how late one may see what another one writes. */
+	if (core_id_num > 1) {
+		clock.max_batch_clocks = ATHRILL_TARGET_CORE_ROUND_CLOCKS;
+	}
+#endif
 	/* 1 = one device tick per clock (the reference behaviour for comparisons). */
 	(void)config.get_devcfg_value("DEBUG_FUNC_MAX_BATCH_CLOCKS", &clock.max_batch_clocks);
 	if ((clock.max_batch_clocks == 0U) || (clock.max_batch_clocks > ATHRILL_TARGET_BATCH_CLOCKS)) {
