@@ -17,6 +17,8 @@ The core part is `src/main/jit/athrill_jit.h`. It is target-independent and uses
   - `exit` and `exit_if`
 
   The builder turns the block into one host function. The target can emit native operations or call its existing execute function (call-threaded), and it can mix the two within one block.
+- **Table lookup.** `athrill_jit_look_up()` finds the entry of an address in a direct-mapped table of the target, compares its tag and gives the value to add for the host's address. A target with address translation uses it for its TLB.
+- **Near entry.** A link between two blocks that need no new entry check can go round it (`athrill_jit_near_entry()`, `athrill_jit_chain_link_near()`).
 - **Block cache.** It holds compiled blocks by (pc, key). A block is dropped when the target's generation for that code changes. When the cache is full, it is flushed.
 
 ## What the target keeps
@@ -43,7 +45,7 @@ ctest --test-dir build-jit-test --output-on-failure
 ```
 
 ```bash
-test/jit/mutation_check.sh build-jit-test   # the tests must catch 9 deliberate faults
+test/jit/mutation_check.sh build-jit-test   # the tests must catch 13 deliberate faults
 ```
 
 The unit tests (`test/jit/jit_test.c`) compare every result with an independent C reference:
@@ -56,6 +58,8 @@ The unit tests (`test/jit/jit_test.c`) compare every result with an independent 
 - the RISC-V division rules written with guards
 - a toy target: an interpreter and a JIT with native and call-threaded instructions give identical state, clock and counts under many budgets, including traps in the middle of a block
 - the cache
+- linked blocks, the table for branches to a register, and the near entry
+- the lookup in a table (a target's TLB) before a memory access
 - refusal of invalid descriptions
 
 Results on 2026-11-09 with sljit 23d64b7:

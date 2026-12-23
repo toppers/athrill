@@ -165,6 +165,30 @@ void athrill_jit_load_host(AthrillJitBuilder *b, AthrillJitOperand dst, AthrillJ
 void athrill_jit_store_host(AthrillJitBuilder *b, AthrillJitOperand src, AthrillJitOperand addr,
 			    AthrillJitOperand bias, uint8 size);
 
+/*
+ * A direct-mapped table in the core's structure, looked up by an address: a
+ * target's TLB. The entry of an address is at
+ *     core + entries + ((address >> address_shift) & offset_mask)
+ * It has a tag and a bias, 8 bytes each, at the offsets tag and bias.
+ */
+typedef struct {
+	uint32 entries;
+	uint32 address_shift;
+	uint32 offset_mask;
+	uint32 tag;
+	uint32 bias;
+	uint64 compared;	/* the bits of the address that have to be the tag's */
+	uint64 maximum;		/* of (tag xor address), for an access that must not go over an end; 0: no limit */
+} AthrillJitTable;
+
+/*
+ * dst = the bias of the address's entry, for athrill_jit_load_host() and
+ * athrill_jit_store_host(). When the tag is not the address's, it jumps to
+ * miss, and dst is undefined. dst and address are different TEMPs.
+ */
+void athrill_jit_look_up(AthrillJitBuilder *b, AthrillJitOperand dst, AthrillJitOperand address,
+			 const AthrillJitTable *table, AthrillJitLabel *miss);
+
 /* done = done + n */
 void athrill_jit_count(AthrillJitBuilder *b, uint32 n);
 
@@ -231,6 +255,15 @@ typedef struct AthrillJitChainSlot AthrillJitChainSlot;
 void athrill_jit_chain_exit(AthrillJitBuilder *b, AthrillJitOperand slot_out, uint64 tag);
 uint64 athrill_jit_chain_tag(const AthrillJitChainSlot *slot);
 void athrill_jit_chain_link(AthrillJitChainSlot *slot, const AthrillJitCode *next);
+
+/*
+ * A second entry, behind the entry checks a linked exit can do without: the
+ * target marks it with athrill_jit_near_entry() between two operations, and
+ * links the exits it knows to need no more with athrill_jit_chain_link_near().
+ * Without the mark it is the chain entry. TEMPs are undefined there.
+ */
+void athrill_jit_near_entry(AthrillJitBuilder *b);
+void athrill_jit_chain_link_near(AthrillJitChainSlot *slot, const AthrillJitCode *next);
 void athrill_jit_chain_unlink_all(void);
 void athrill_jit_state_unlink_all(AthrillJitState *state);
 
@@ -244,7 +277,9 @@ void athrill_jit_state_unlink_all(AthrillJitState *state);
  * The table holds ATHRILL_JIT_INDIRECT_ENTRIES pairs, one per (pc / 2) mod
  * its size; athrill_jit_chain_unlink_all() (so every code free) empties it.
  */
+#ifndef ATHRILL_JIT_INDIRECT_ENTRIES	/* a target may set another power of 2, for all its sources */
 #define ATHRILL_JIT_INDIRECT_ENTRIES 4096U
+#endif
 void athrill_jit_chain_indirect(AthrillJitBuilder *b, AthrillJitOperand pc);
 void athrill_jit_chain_indirect_set(uint64 pc, const AthrillJitCode *next);
 uint32 athrill_jit_state_links(const AthrillJitState *state);

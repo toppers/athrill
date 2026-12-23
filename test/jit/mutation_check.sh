@@ -38,4 +38,8 @@ mutate "widen without register" '		sljit_emit_op1(b->c, op, SLJIT_R0, 0, s, sw);
 mutate "remainder as quotient" '		result_reg = SLJIT_R1;' '		result_reg = SLJIT_R0;'
 mutate "count ignores n" '(sljit_sw)n);' '(sljit_sw)1);'
 mutate "call result not kept" '	sljit_emit_op1(b->c, SLJIT_MOV_S32, JIT_REG_RESULT, 0, SLJIT_R0, 0);' ''
+mutate "look_up without the maximum" '	if (table->maximum != 0U) {' '	if (0) {'
+mutate "look_up compares nothing" '	bind_jump(b, miss, sljit_emit_jump(b->c, SLJIT_NOT_ZERO));' ''
+mutate "look_up takes the tag for the bias" '(sljit_sw)table->entries + (sljit_sw)table->bias);' '(sljit_sw)table->entries + (sljit_sw)table->tag);'
+mutate "near entry is the chain entry" '	if (b->near_entry != NULL) {' '	if (0) {'
 exit $RESULT
