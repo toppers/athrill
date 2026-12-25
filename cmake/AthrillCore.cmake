@@ -17,6 +17,21 @@ if(ATHRILL_ENABLE_MULTI_INSTANCE)
     endif()
 endif()
 
+# The target also as a library for athrill3-hetero, which runs machines with
+# different CPUs in one process (docs/hetero.md): athrill_add_cpu_module().
+option(ATHRILL_BUILD_CPU_MODULE "Also build the target as a CPU module of athrill3-hetero" OFF)
+if(ATHRILL_BUILD_CPU_MODULE)
+    if(WIN32 OR NOT ATHRILL_ENABLE_MULTI_INSTANCE OR NOT ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
+        message(FATAL_ERROR "ATHRILL_BUILD_CPU_MODULE needs macOS or Linux, ATHRILL_ENABLE_MULTI_INSTANCE=ON "
+            "and a target that supports it")
+    endif()
+    # Each module has a copy of the core: they must not see each other's symbols.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(CMAKE_C_VISIBILITY_PRESET hidden)
+    set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+    set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+endif()
+
 set(ATHRILL_ADDRESS_WIDTH "32" CACHE STRING "Athrill bus address width (32 or 64)")
 set_property(CACHE ATHRILL_ADDRESS_WIDTH PROPERTY STRINGS 32 64)
 if(NOT ATHRILL_ADDRESS_WIDTH STREQUAL "32" AND
@@ -132,6 +147,7 @@ endif()
 
 set(ATHRILL_MAIN_SOURCES
 	"${ATHRILL_SRC_DIR}/main/machine_cli.cpp"
+	"${ATHRILL_SRC_DIR}/main/machine_group.cpp"
 	"${ATHRILL_SRC_DIR}/main/machine/athrill_machine.cpp"
 	"${ATHRILL_SRC_DIR}/main/cpuemu.cpp"
 	"${ATHRILL_SRC_DIR}/main/console_input.cpp"
@@ -365,6 +381,23 @@ function(athrill_apply_common_settings target_name)
         target_include_directories("${target_name}" PRIVATE
             "${ATHRILL_WINDOWS_COMPAT_INCLUDE_DIR}")
     endif()
+endfunction()
+
+# athrill_add_cpu_module(<name> <library>...): <name>.so, from the libraries
+# athrill3 is linked with. The target adds its include directories itself.
+function(athrill_add_cpu_module name)
+    include(GNUInstallDirs)
+    add_library("${name}" MODULE "${ATHRILL_SRC_DIR}/main/athrill_cpu_module.cpp")
+    set_target_properties("${name}" PROPERTIES PREFIX "")
+    if(APPLE)
+        target_link_libraries("${name}" PRIVATE ${ARGN})
+    else()
+        # GNU ld reads a static library once: the libraries need each other.
+        target_link_libraries("${name}" PRIVATE -Wl,--start-group ${ARGN} -Wl,--end-group)
+        # What the libraries come with (libstdc++, sljit) stays inside, and nothing is left open.
+        target_link_options("${name}" PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined)
+    endif()
+    install(TARGETS "${name}" LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 endfunction()
 
 if(ATHRILL_ENABLE_MULTI_INSTANCE AND UNIX)
