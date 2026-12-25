@@ -18,10 +18,16 @@ extern "C" {
 
 #define ATHRILL_CPU_MODULE_MAGIC 0x4D435041U
 /* Counts up with every change of this file: host and module must have the same. */
-#define ATHRILL_CPU_MODULE_ABI 1U
+#define ATHRILL_CPU_MODULE_ABI 2U
 #define ATHRILL_CPU_MODULE_SYMBOL "athrill_cpu_module"
 
 typedef struct AthrillCpuMachine AthrillCpuMachine;
+
+/*
+ * Called by the machine's thread when it has reached the time it was allowed, first at 0. Returns the time up to
+ * which it may run, after waiting if it has to. Nanoseconds since the start of the run.
+ */
+typedef uint64_t (*AthrillTimeGate)(void *context, uint64_t now_ns);
 
 typedef struct {
 	uint32_t magic;
@@ -39,6 +45,8 @@ typedef struct {
 	AthrillCpuMachine *(*create)(int argc, const char *const argv[], uint32_t index, int *exit_status);
 	/* Whether the machine takes the terminal's keyboard: at most one of all may. */
 	int (*uses_keyboard)(const AthrillCpuMachine *machine);
+	/* Before start. Without it the machine runs freely. */
+	void (*set_time_gate)(AthrillCpuMachine *machine, AthrillTimeGate gate, void *context);
 	/* Makes the machine ready to run. Returns an exit status. */
 	int (*start)(AthrillCpuMachine *machine);
 	/* Runs in the calling thread until the end clock, a stop or a failure. Returns an exit status. */

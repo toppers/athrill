@@ -6,6 +6,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <string>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "athrill_cpu_module.h"
+#include "athrill_time_module.h"
 #include "athrill_version.h"
 extern "C" {
 #include "shared_library.h"
@@ -43,11 +45,38 @@ struct Machine {
 };
 using Machines = std::deque<Machine>;
 
+// What keeps the machines' clocks together, from --time <module>.
+struct SharedTime {
+	std::string path;
+	uint64_t window_us = 1000;
+	const AthrillTimeModule *module = nullptr;
+	AthrillTimeConductor *conductor = nullptr;
+
+	SharedTime() = default;
+	SharedTime(const SharedTime &) = delete;
+	SharedTime &operator=(const SharedTime &) = delete;
+	~SharedTime()
+	{
+		if (conductor != nullptr) {
+			module->destroy(conductor);
+		}
+	}
+};
+
+// One machine as a client of the shared time.
+struct TimeClient {
+	const SharedTime *time;
+	uint32_t machine;
+};
+
 int usage()
 {
-	std::fputs("Usage: athrill3-hetero --machine --cpu <module> <options> <load_file> "
+	std::fputs("Usage: athrill3-hetero [--time <module> [--time-window <usec>]] "
+		"--machine --cpu <module> <options> <load_file> "
 		"[--machine --cpu <module> <options> <load_file> ...]\n"
 		"  --cpu <module>  the CPU's module, a library that a target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
+		"  --time <module> a library that keeps the machines' clocks together (inc/athrill_time_module.h)\n"
+		"  --time-window <usec>  how far one machine may be ahead of another (1000)\n"
 		"  <options>       as after athrill3 --machine; --console tcp is not available\n", stderr);
 	return 1;
 }
@@ -72,11 +101,24 @@ bool install_signals()
 }
 
 // The words of each --machine; --cpu <module> is for the host, the others are for the module.
-bool parse(int argc, const char *argv[], Machines &machines)
+bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
 {
 	for (int i = 1; i < argc; i++) {
 		if (std::strcmp(argv[i], "--machine") == 0) {
 			machines.emplace_back();
+			continue;
+		}
+		if (machines.empty() && std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
+			time.path = argv[++i];
+			continue;
+		}
+		if (machines.empty() && std::strcmp(argv[i], "--time-window") == 0 && i + 1 < argc) {
+			char *end;
+			time.window_us = std::strtoull(argv[++i], &end, 10);
+			if (*end != '\0' || time.window_us == 0 || time.window_us > 1000000) {
+				std::fputs("ERROR: --time-window: 1 to 1000000 usec\n", stderr);
+				return false;
+			}
 			continue;
 		}
 		if (machines.empty()) {
@@ -104,7 +146,7 @@ bool parse(int argc, const char *argv[], Machines &machines)
 }
 
 // Modules stay loaded to the end of the process: their exit handlers may still run.
-const AthrillCpuModule *load_module(const std::string &path)
+void *load_symbol(const std::string &path, const char *symbol)
 {
 	char error[512] = "";
 	// Without a directory the system would look in its own places only.
@@ -114,8 +156,35 @@ const AthrillCpuModule *load_module(const std::string &path)
 		std::fprintf(stderr, "ERROR: %s: %s\n", path.c_str(), error);
 		return nullptr;
 	}
-	auto function = reinterpret_cast<AthrillCpuModuleFunction>(
-		athrill_shared_library_symbol(library, ATHRILL_CPU_MODULE_SYMBOL, error, sizeof(error)));
+	void *address = athrill_shared_library_symbol(library, symbol, error, sizeof(error));
+	if (address == nullptr) {
+		std::fprintf(stderr, "ERROR: %s has no %s: it is not such a module of athrill3-hetero\n", path.c_str(), symbol);
+	}
+	return address;
+}
+
+bool load_time(SharedTime &time, size_t machine_num)
+{
+	if (time.path.empty()) {
+		return true;
+	}
+	auto function = reinterpret_cast<AthrillTimeModuleFunction>(load_symbol(time.path, ATHRILL_TIME_MODULE_SYMBOL));
+	if (function == nullptr) {
+		return false;
+	}
+	time.module = function();
+	if (time.module == nullptr || time.module->magic != ATHRILL_TIME_MODULE_MAGIC
+		|| time.module->abi != ATHRILL_TIME_MODULE_ABI) {
+		std::fprintf(stderr, "ERROR: %s has another time module interface than athrill3-hetero\n", time.path.c_str());
+		return false;
+	}
+	time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.window_us * 1000U);
+	return time.conductor != nullptr;
+}
+
+const AthrillCpuModule *load_module(const std::string &path)
+{
+	auto function = reinterpret_cast<AthrillCpuModuleFunction>(load_symbol(path, ATHRILL_CPU_MODULE_SYMBOL));
 	const AthrillCpuModule *module = (function != nullptr) ? function() : nullptr;
 	if (module == nullptr || module->magic != ATHRILL_CPU_MODULE_MAGIC) {
 		std::fprintf(stderr, "ERROR: %s is not a CPU module of athrill3-hetero\n", path.c_str());
@@ -145,8 +214,15 @@ bool load_modules(Machines &machines)
 	return true;
 }
 
+uint64_t advance(void *context, uint64_t now_ns)
+{
+	const auto *client = static_cast<const TimeClient *>(context);
+
+	return client->time->module->advance(client->time->conductor, client->machine, now_ns);
+}
+
 // All machines are ready before the first one runs. Returns an exit status.
-int create(Machines &machines)
+int create(Machines &machines, std::deque<TimeClient> &clients)
 {
 	bool keyboard_claimed = false;
 
@@ -169,6 +245,13 @@ int create(Machines &machines)
 			keyboard_claimed = true;
 		}
 	}
+	for (auto &client : clients) {
+		Machine &machine = machines[client.machine];
+
+		if (machine.handle != nullptr) {
+			machine.module->set_time_gate(machine.handle, advance, &client);
+		}
+	}
 	for (size_t i = 0; i < machines.size() && !interrupted.load(std::memory_order_relaxed); i++) {
 		int status = machines[i].module->start(machines[i].handle);
 
@@ -179,15 +262,18 @@ int create(Machines &machines)
 	return 0;
 }
 
-void stop(Machines &machines)
+void stop(Machines &machines, const SharedTime &time)
 {
 	for (auto &machine : machines) {
 		machine.module->request_stop(machine.handle);
 	}
+	if (time.conductor != nullptr) {
+		time.module->stop(time.conductor);
+	}
 }
 
 // Each machine in a thread of its own; one that ends leaves the others running. Returns an exit status.
-int run(Machines &machines)
+int run(Machines &machines, const SharedTime &time)
 {
 	std::atomic<size_t> finished{0};
 	std::vector<std::thread> threads;
@@ -195,9 +281,12 @@ int run(Machines &machines)
 
 	threads.reserve(machines.size());
 	try {
-		for (auto &machine : machines) {
-			threads.emplace_back([&machine, &finished] {
+		for (size_t i = 0; i < machines.size(); i++) {
+			threads.emplace_back([&machine = machines[i], &time, &finished, i] {
 				machine.status = machine.module->run(machine.handle);
+				if (time.conductor != nullptr) {
+					time.module->leave(time.conductor, static_cast<uint32_t>(i));
+				}
 				finished.fetch_add(1, std::memory_order_relaxed);
 			});
 		}
@@ -205,11 +294,11 @@ int run(Machines &machines)
 	catch (const std::system_error &error) {
 		std::fprintf(stderr, "ERROR: machine group %zu: %s\n", threads.size(), error.what());
 		status = 1;
-		stop(machines);
+		stop(machines, time);
 	}
 	while (finished.load(std::memory_order_relaxed) < threads.size()) {
 		if (interrupted.load(std::memory_order_relaxed)) {
-			stop(machines);
+			stop(machines, time);
 			break;
 		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -231,24 +320,29 @@ int run(Machines &machines)
 
 int main(int argc, const char *argv[])
 {
+	SharedTime time;
+	std::deque<TimeClient> clients;
 	Machines machines;
 
 	if (argc == 1) {
 		return usage();
 	}
-	if (!parse(argc, argv, machines)) {
+	if (!parse(argc, argv, machines, time)) {
 		return usage();
 	}
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install the signal handlers\n", stderr);
 		return 1;
 	}
-	if (!load_modules(machines)) {
+	if (!load_modules(machines) || !load_time(time, machines.size())) {
 		return 1;
 	}
-	int status = create(machines);
+	for (size_t i = 0; time.conductor != nullptr && i < machines.size(); i++) {
+		clients.push_back({&time, static_cast<uint32_t>(i)});
+	}
+	int status = create(machines, clients);
 	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
 		return status;
 	}
-	return run(machines);
+	return run(machines, time);
 }

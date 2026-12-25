@@ -28,6 +28,13 @@ public:
 	void start_timing() { real_time_start = std::chrono::steady_clock::now(); }
 	void pace_real_time(uint64 clock, uint32 cpu_freq);
 	void report_progress(uint64 clock, uint32 cpu_freq);
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	// Several machines may share a time: returns the time in ns up to which this one may run (athrill_time_module.h).
+	using TimeGate = uint64_t (*)(void *context, uint64_t now_ns);
+	void set_time_gate(TimeGate gate, void *context) { time_gate = gate; time_gate_context = context; }
+	bool has_time_gate() const { return time_gate != nullptr; }
+	void keep_shared_time(uint32 cpu_freq);
+#endif
 	uint64 get_end_clock() const { return end_clock; }
 	void set_end_clock(uint64 clock) { end_clock = clock; }
 
@@ -61,6 +68,11 @@ private:
 	std::chrono::steady_clock::time_point real_time_start{};
 	uint64 real_time_next_clock = 0U;
 	uint64 progress_next_clock = 0U;
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	TimeGate time_gate = nullptr;
+	void *time_gate_context = nullptr;
+	uint64 time_gate_clock = 0U;	/* instructions of the clocks before it may run */
+#endif
 };
 
 #endif

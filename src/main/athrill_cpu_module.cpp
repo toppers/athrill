@@ -41,6 +41,11 @@ int uses_keyboard(const AthrillCpuMachine *machine)
 	return machine->group.console_mode == CONSOLE_STDIO;
 }
 
+void set_time_gate(AthrillCpuMachine *machine, AthrillTimeGate gate, void *context)
+{
+	machine->group.machine->clock.set_time_gate(gate, context);
+}
+
 int start(AthrillCpuMachine *machine)
 {
 	const MachineError error = machine->group.machine->start_background();
@@ -76,6 +81,7 @@ const AthrillCpuModule module = {
 	ATHRILL_ADDRESS_WIDTH,
 	create,
 	uses_keyboard,
+	set_time_gate,
 	start,
 	run,
 	request_stop,

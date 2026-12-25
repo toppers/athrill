@@ -323,8 +323,35 @@ uint64 MachineClock::batch_budget() const
 	if (remaining < budget) {
 		budget = remaining;
 	}
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	/* Without a next event min_intr_interval does not have the shared time's limit. */
+	if ((time_gate != nullptr) && ((time_gate_clock - device_clock.clock) < budget)) {
+		budget = time_gate_clock - device_clock.clock;
+	}
+#endif
 	return budget;
 }
+
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+/*
+ * The machine is about to run the instruction of the current clock: waits when that is past the shared time, and
+ * lets neither a batch nor a skip go further than it. cpu_freq is in MHz.
+ */
+void MachineClock::keep_shared_time(uint32 cpu_freq)
+{
+	while (device_clock.clock >= time_gate_clock) {
+		if (stop_requested.load(std::memory_order_relaxed)) {
+			time_gate_clock = device_clock.clock + 1U;
+			return;
+		}
+		time_gate_clock = time_gate(time_gate_context, (device_clock.clock * 1000U) / cpu_freq) * cpu_freq / 1000U;
+	}
+	if ((device_clock.min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL)
+		&& ((time_gate_clock - device_clock.clock) < device_clock.min_intr_interval)) {
+		device_clock.min_intr_interval = time_gate_clock - device_clock.clock;
+	}
+}
+#endif
 
 /* A core that cannot go on ends its machine. */
 void MachineClock::stop_cpu(CpuType &cpu, CoreIdType id)
@@ -453,6 +480,9 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 	if (device_clock.target_device->failed) {
 		clock.failed = true;
 		return TRUE;
+	}
+	if (clock.has_time_gate()) {
+		clock.keep_shared_time(cpu.cpu_freq);
 	}
 #endif
 	if (clock.is_process() && athrill_hakoniwa_stage(device_clock.clock, cpu.cpu_freq,

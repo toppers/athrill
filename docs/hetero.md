@@ -48,11 +48,20 @@ build-hetero/athrill3-hetero \
   machines.
 - The machine index that devices see (`ATHRILL_MACHINE_INDEX`) counts from 0 for each kind of CPU.
 
+## Keep the clocks together
+
+Without more, the machines do not wait for each other: each runs as fast as it can, or in real time with
+`DEBUG_FUNC_REAL_TIME 1`, and does what it does alone.
+
+`--time <module>`, before the first `--machine`, loads a library that keeps their clocks together: no machine is ahead
+of another by more than `--time-window <usec>` (1000). A machine asks the library when it has reached the time it was
+allowed, and nowhere else. CPUs of different frequencies share the time, not the count of clocks. A machine that ends
+is not waited for. The interface is [athrill_time_module.h](../src/inc/athrill_time_module.h); the core has no such
+library itself.
+
 ## What is not there yet
 
-The machines do not share a clock: each runs as fast as it can, or in real time with `DEBUG_FUNC_REAL_TIME 1`. What
-one does depends on nothing of the others, and each repeats exactly as it does alone. A connection between machines
-goes through the devices that connect separate processes, and does not repeat exactly.
+A connection between machines goes through the devices that connect separate processes, and does not repeat exactly.
 
 ## How it works
 
