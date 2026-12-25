@@ -6,11 +6,11 @@
 #include "athrill_sim_time.h"
 
 /*
- * A time module keeps the clocks of athrill3-hetero's machines together: its own
+ * A time module keeps the clocks of athrill3's machines together: its own
  * conductor, or a shared library (--time <module>). The host is the conductor's side and
  * each machine a client of it: before a machine passes the time it was
  * allowed, it asks for more, and waits until the others have come near enough.
- * With --max-delay 0 there is no module, and the machines do not wait for each other.
+ * With --max-delay-usec 0 there is no module, and the machines do not wait for each other.
  *
  * Machines of different frequencies share the time (athrill_sim_time.h), not a
  * count of clocks. A window is a whole number of microseconds, and the CPUs'
@@ -31,7 +31,7 @@ typedef struct AthrillTimeConductor AthrillTimeConductor;
 typedef struct {
 	uint32_t magic;
 	uint32_t abi;
-	/* window_ns: how far one machine may be ahead of another (--max-delay). NULL: it said why on stderr. */
+	/* window_ns: how far one machine may be ahead of another (--max-delay-usec). NULL: it said why on stderr. */
 	AthrillTimeConductor *(*create)(uint32_t machine_num, uint64_t window_ns);
 	/*
 	 * Called by the machine's thread at now, the time it has reached: waits until the machine may go on, and

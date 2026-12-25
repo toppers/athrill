@@ -37,7 +37,7 @@ file is always required.
 | `--hakoniwa <asset>` | Register this background run as a Hakoniwa polling asset. Requires a build with `ATHRILL_ENABLE_HAKONIWA=ON`; incompatible with `-i`. With no positive `-t`, the run is unbounded. | `--hakoniwa athrill` |
 | `--pdudef <file>` | Hakoniwa PDU definition. Used only with `--hakoniwa`; default is `config/hakoniwa/athrill-pdudef.json` as resolved from the process working directory. | `--pdudef config/hakoniwa/athrill-pdudef.json` |
 | `--delta-usec <usec>` | Positive decimal conductor step in microseconds; default `1000`. Used when Athrill owns the conductor. | `--delta-usec 1000` |
-| `--max-delay-usec <usec>` | Positive decimal conductor maximum delay in microseconds; default `20000`. Used when Athrill owns the conductor. | `--max-delay-usec 20000` |
+| `--max-delay-usec <usec>` | Positive decimal conductor maximum delay in microseconds; default `20000`. Used when Athrill owns the conductor. With `--machine`: see [several machines](multi-instance.md). | `--max-delay-usec 20000` |
 | `--disable-conductor` | Do not create or advance a conductor; an external Hakoniwa conductor must do so. | `--disable-conductor` |
 | `--real-sleep-msec <msec>` | In Hakoniwa mode, after each interval of this many milliseconds of simulated time, sleep for the same wall-clock duration. Default `0` disables it. | `--real-sleep-msec 10` |
 

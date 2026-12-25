@@ -192,6 +192,7 @@ int main(int argc, const char *argv[])
 			std::cout << "Usage:athrill3 --machine <options> [--machine <options> ...] (optional --console stdio, --console-log <file>, --log <file> per group)\n";
 #else
 			std::cout << "Usage:athrill3 [--console-port <port>] --machine <options> [--machine <options> ...] (optional --console stdio|tcp, --console-log <file>, --log <file> per group)\n";
+			std::cout << "Usage:athrill3 [--max-delay-usec <usec>] --machine [--cpu <module>] <options> [--machine ...] (machines of other CPUs with one time, docs/multi-instance.md)\n";
 #endif
 		}
 		return 0;

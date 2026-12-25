@@ -17,9 +17,9 @@ if(ATHRILL_ENABLE_MULTI_INSTANCE)
     endif()
 endif()
 
-# The target also as a library for athrill3-hetero, which runs machines with
-# different CPUs in one process (docs/hetero.md): athrill_add_cpu_module().
-option(ATHRILL_BUILD_CPU_MODULE "Also build the target as a CPU module of athrill3-hetero" OFF)
+# The target also as a library, for an athrill3 of another target that runs machines
+# with different CPUs in one process (docs/multi-instance.md): athrill_add_cpu_module().
+option(ATHRILL_BUILD_CPU_MODULE "Also build the target as a CPU module for the athrill3 of other targets" OFF)
 if(ATHRILL_BUILD_CPU_MODULE)
     if(WIN32 OR NOT ATHRILL_ENABLE_MULTI_INSTANCE OR NOT ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
         message(FATAL_ERROR "ATHRILL_BUILD_CPU_MODULE needs macOS or Linux, ATHRILL_ENABLE_MULTI_INSTANCE=ON "
@@ -169,7 +169,10 @@ endif()
 if(ATHRILL_ENABLE_MULTI_INSTANCE AND ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE AND NOT WIN32)
     list(APPEND ATHRILL_MAIN_SOURCES
         "${ATHRILL_SRC_DIR}/main/console_endpoint.cpp"
-        "${ATHRILL_SRC_DIR}/main/console_server.cpp")
+        "${ATHRILL_SRC_DIR}/main/console_server.cpp"
+        "${ATHRILL_SRC_DIR}/main/machine_modules.cpp"
+        "${ATHRILL_SRC_DIR}/main/athrill_conductor.cpp"
+        "${ATHRILL_SRC_DIR}/main/athrill_cpu_module.cpp")
 endif()
 if(NOT ATHRILL_TARGET_HAS_CONSOLE_INPUT)
     list(APPEND ATHRILL_MAIN_SOURCES

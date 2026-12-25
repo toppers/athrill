@@ -1,4 +1,4 @@
-// The target as a CPU module of athrill3-hetero (inc/athrill_cpu_module.h).
+// The target as a CPU module of athrill3 (inc/athrill_cpu_module.h).
 #include "athrill_cpu_module.h"
 
 #include <cstdio>

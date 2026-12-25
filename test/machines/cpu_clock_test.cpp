@@ -1,6 +1,6 @@
 /*
  * Tests CpuClock against 128-bit arithmetic.
- *   cmake --build build-hetero --target athrill_cpu_clock_test && build-hetero/athrill_cpu_clock_test
+ * How to run it: CMakeLists.txt in this directory.
  */
 #include <cstdio>
 #include <random>

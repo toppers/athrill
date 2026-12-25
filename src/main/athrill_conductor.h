@@ -3,7 +3,7 @@
 
 #include "athrill_time_module.h"
 
-// athrill3-hetero's own time module (docs/hetero.md, "Keep the clocks together").
+// athrill3's own time module (docs/multi-instance.md).
 const AthrillTimeModule *athrill_conductor();
 
 #endif

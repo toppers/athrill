@@ -1,7 +1,9 @@
 /*
- * athrill3-hetero: machines with different CPUs in one process. It knows no
- * CPU itself: each kind comes in a CPU module (inc/athrill_cpu_module.h).
+ * athrill3 --machine with machines of other CPUs, and with a time that all machines share. A machine is run through the
+ * interface of a CPU module (inc/athrill_cpu_module.h) only: athrill3's own CPU has the same one, without a library.
  */
+#include "machine_modules.h"
+
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -22,13 +24,16 @@ extern "C" {
 #include "shared_library.h"
 }
 
+// athrill3's own CPU (athrill_cpu_module.cpp)
+extern "C" const AthrillCpuModule *athrill_cpu_module(void);
+
 namespace {
 std::atomic<bool> interrupted{false};
 static_assert(std::atomic<bool>::is_always_lock_free, "signal flag must be lock-free");
 
 // An AthrillMachine of 32 or 64 bits, behind its module's interface.
 struct Machine {
-	std::string path;			// of its module
+	std::string path;			// of its module; empty: athrill3's own CPU
 	std::vector<const char *> args;		// for its module
 	const AthrillCpuModule *module = nullptr;
 	AthrillCpuMachine *handle = nullptr;
@@ -72,13 +77,13 @@ struct TimeClient {
 
 int usage()
 {
-	std::fputs("Usage: athrill3-hetero [--max-delay <usec>] [--time <module>] "
-		"--machine --cpu <module> <options> <load_file> "
-		"[--machine --cpu <module> <options> <load_file> ...]\n"
-		"  --cpu <module>  the CPU's module, a library that a target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
-		"  --max-delay <usec>  how far one machine may be behind another (1000); 0: they do not wait for each other\n"
-		"  --time <module> a library that keeps the clocks together in place of athrill3-hetero (inc/athrill_time_module.h)\n"
-		"  <options>       as after athrill3 --machine; --console tcp is not available\n", stderr);
+	std::fputs("Usage: athrill3 [--max-delay-usec <usec>] [--time <module>] "
+		"--machine [--cpu <module>] <options> <load_file> "
+		"[--machine [--cpu <module>] <options> <load_file> ...]\n"
+		"  --cpu <module>  another CPU: a library that its target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
+		"  --max-delay-usec <usec>  how far one machine may be behind another (1000); 0: they do not wait for each other\n"
+		"  --time <module> a library that keeps the clocks together in place of athrill3 (inc/athrill_time_module.h)\n"
+		"  <options>       as after athrill3 --machine; --console tcp is not available with these options\n", stderr);
 	return 1;
 }
 
@@ -113,11 +118,11 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
 			time.path = argv[++i];
 			continue;
 		}
-		if (machines.empty() && std::strcmp(argv[i], "--max-delay") == 0 && i + 1 < argc) {
+		if (machines.empty() && std::strcmp(argv[i], "--max-delay-usec") == 0 && i + 1 < argc) {
 			char *end;
 			time.max_delay_us = std::strtoull(argv[++i], &end, 10);
 			if (end == argv[i] || *end != '\0' || time.max_delay_us > 1000000) {
-				std::fputs("ERROR: --max-delay: 0 to 1000000 usec\n", stderr);
+				std::fputs("ERROR: --max-delay-usec: 0 to 1000000 usec\n", stderr);
 				return false;
 			}
 			continue;
@@ -137,12 +142,6 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
 		}
 		machine.path = argv[++i];
 	}
-	for (size_t i = 0; i < machines.size(); i++) {
-		if (machines[i].path.empty()) {
-			std::fprintf(stderr, "ERROR: machine group %zu: --cpu <module> is missing\n", i);
-			return false;
-		}
-	}
 	return !machines.empty();
 }
 
@@ -159,7 +158,7 @@ void *load_symbol(const std::string &path, const char *symbol)
 	}
 	void *address = athrill_shared_library_symbol(library, symbol, error, sizeof(error));
 	if (address == nullptr) {
-		std::fprintf(stderr, "ERROR: %s has no %s: it is not such a module of athrill3-hetero\n", path.c_str(), symbol);
+		std::fprintf(stderr, "ERROR: %s has no %s: it is not such a module of athrill3\n", path.c_str(), symbol);
 	}
 	return address;
 }
@@ -181,7 +180,7 @@ bool load_time(SharedTime &time, size_t machine_num)
 	time.module = function();
 	if (time.module == nullptr || time.module->magic != ATHRILL_TIME_MODULE_MAGIC
 		|| time.module->abi != ATHRILL_TIME_MODULE_ABI) {
-		std::fprintf(stderr, "ERROR: %s has another time module interface than athrill3-hetero\n", time.path.c_str());
+		std::fprintf(stderr, "ERROR: %s has another time module interface than athrill3\n", time.path.c_str());
 		return false;
 	}
 	time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.max_delay_us * 1000U);
@@ -193,16 +192,16 @@ const AthrillCpuModule *load_module(const std::string &path)
 	auto function = reinterpret_cast<AthrillCpuModuleFunction>(load_symbol(path, ATHRILL_CPU_MODULE_SYMBOL));
 	const AthrillCpuModule *module = (function != nullptr) ? function() : nullptr;
 	if (module == nullptr || module->magic != ATHRILL_CPU_MODULE_MAGIC) {
-		std::fprintf(stderr, "ERROR: %s is not a CPU module of athrill3-hetero\n", path.c_str());
+		std::fprintf(stderr, "ERROR: %s is not a CPU module of athrill3\n", path.c_str());
 		return nullptr;
 	}
 	if (module->abi != ATHRILL_CPU_MODULE_ABI) {
-		std::fprintf(stderr, "ERROR: %s has CPU module interface %u, athrill3-hetero %u: build both from one core\n",
+		std::fprintf(stderr, "ERROR: %s has CPU module interface %u, athrill3 %u: build both from one core\n",
 			path.c_str(), module->abi, ATHRILL_CPU_MODULE_ABI);
 		return nullptr;
 	}
 	if (std::strcmp(module->core_version, ATHRILL_CORE_VERSION) != 0) {
-		std::fprintf(stderr, "ERROR: %s has Athrill core %s, athrill3-hetero %s: build both from one core\n",
+		std::fprintf(stderr, "ERROR: %s has Athrill core %s, athrill3 %s: build both from one core\n",
 			path.c_str(), module->core_version, ATHRILL_CORE_VERSION);
 		return nullptr;
 	}
@@ -212,7 +211,7 @@ const AthrillCpuModule *load_module(const std::string &path)
 bool load_modules(Machines &machines)
 {
 	for (auto &machine : machines) {
-		machine.module = load_module(machine.path);
+		machine.module = machine.path.empty() ? athrill_cpu_module() : load_module(machine.path);
 		if (machine.module == nullptr) {
 			return false;
 		}
@@ -324,15 +323,23 @@ int run(Machines &machines, const SharedTime &time)
 }
 }
 
-int main(int argc, const char *argv[])
+bool has_machine_modules(int argc, const char *argv[])
+{
+	for (int i = 1; i < argc; i++) {
+		if (std::strcmp(argv[i], "--cpu") == 0 || std::strcmp(argv[i], "--max-delay-usec") == 0
+			|| std::strcmp(argv[i], "--time") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+int run_machine_modules(int argc, const char *argv[])
 {
 	SharedTime time;
 	std::deque<TimeClient> clients;
 	Machines machines;
 
-	if (argc == 1) {
-		return usage();
-	}
 	if (!parse(argc, argv, machines, time)) {
 		return usage();
 	}

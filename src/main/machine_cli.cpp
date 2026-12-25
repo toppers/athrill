@@ -15,6 +15,9 @@ bool has_machine_groups(int argc, const char *argv[])
 
 #if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && defined(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
 #include "machine_group.h"
+#if !defined(_WIN32)
+#include "machine_modules.h"
+#endif
 #include "console_server.h"
 
 #include <atomic>
@@ -173,6 +176,11 @@ bool machine_groups_supported()
 
 int run_machine_groups(int argc, const char *argv[])
 {
+#if !defined(_WIN32)
+	if (has_machine_modules(argc, argv)) {
+		return run_machine_modules(argc, argv);
+	}
+#endif
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install machine signal handlers\n", stderr);
 		return 1;

@@ -7,7 +7,7 @@
 
 /*
  * A CPU module: a target together with its own copy of the Athrill core, in a
- * shared library. athrill3-hetero loads one for each kind of CPU and runs
+ * shared library. athrill3 loads one for each kind of CPU and runs
  * their machines side by side in one process. The core is built for one
  * address width, so nothing in this interface has a type that depends on it.
  *

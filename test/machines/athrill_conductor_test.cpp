@@ -1,6 +1,6 @@
 /*
  * Tests athrill-conductor without CPUs: threads play the machines.
- *   cmake --build build-hetero --target athrill_conductor_test && build-hetero/athrill_conductor_test
+ * How to run it: CMakeLists.txt in this directory.
  */
 #include <atomic>
 #include <chrono>
