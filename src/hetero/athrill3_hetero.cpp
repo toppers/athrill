@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include "athrill_conductor.h"
 #include "athrill_cpu_module.h"
 #include "athrill_time_module.h"
 #include "athrill_version.h"
@@ -45,10 +46,10 @@ struct Machine {
 };
 using Machines = std::deque<Machine>;
 
-// What keeps the machines' clocks together, from --time <module>.
+// What keeps the machines' clocks together: the conductor, or the library of --time <module>.
 struct SharedTime {
 	std::string path;
-	uint64_t window_us = 1000;
+	uint64_t max_delay_us = 1000;	// 0: each machine runs freely
 	const AthrillTimeModule *module = nullptr;
 	AthrillTimeConductor *conductor = nullptr;
 
@@ -71,12 +72,12 @@ struct TimeClient {
 
 int usage()
 {
-	std::fputs("Usage: athrill3-hetero [--time <module> [--time-window <usec>]] "
+	std::fputs("Usage: athrill3-hetero [--max-delay <usec>] [--time <module>] "
 		"--machine --cpu <module> <options> <load_file> "
 		"[--machine --cpu <module> <options> <load_file> ...]\n"
 		"  --cpu <module>  the CPU's module, a library that a target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
-		"  --time <module> a library that keeps the machines' clocks together (inc/athrill_time_module.h)\n"
-		"  --time-window <usec>  how far one machine may be ahead of another (1000)\n"
+		"  --max-delay <usec>  how far one machine may be behind another (1000); 0: they do not wait for each other\n"
+		"  --time <module> a library that keeps the clocks together in place of athrill3-hetero (inc/athrill_time_module.h)\n"
 		"  <options>       as after athrill3 --machine; --console tcp is not available\n", stderr);
 	return 1;
 }
@@ -112,11 +113,11 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
 			time.path = argv[++i];
 			continue;
 		}
-		if (machines.empty() && std::strcmp(argv[i], "--time-window") == 0 && i + 1 < argc) {
+		if (machines.empty() && std::strcmp(argv[i], "--max-delay") == 0 && i + 1 < argc) {
 			char *end;
-			time.window_us = std::strtoull(argv[++i], &end, 10);
-			if (*end != '\0' || time.window_us == 0 || time.window_us > 1000000) {
-				std::fputs("ERROR: --time-window: 1 to 1000000 usec\n", stderr);
+			time.max_delay_us = std::strtoull(argv[++i], &end, 10);
+			if (end == argv[i] || *end != '\0' || time.max_delay_us > 1000000) {
+				std::fputs("ERROR: --max-delay: 0 to 1000000 usec\n", stderr);
 				return false;
 			}
 			continue;
@@ -165,7 +166,12 @@ void *load_symbol(const std::string &path, const char *symbol)
 
 bool load_time(SharedTime &time, size_t machine_num)
 {
+	if (time.max_delay_us == 0 || (time.path.empty() && machine_num == 1)) {
+		return true;
+	}
 	if (time.path.empty()) {
+		time.module = athrill_conductor();
+		time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.max_delay_us * 1000U);
 		return true;
 	}
 	auto function = reinterpret_cast<AthrillTimeModuleFunction>(load_symbol(time.path, ATHRILL_TIME_MODULE_SYMBOL));
@@ -178,7 +184,7 @@ bool load_time(SharedTime &time, size_t machine_num)
 		std::fprintf(stderr, "ERROR: %s has another time module interface than athrill3-hetero\n", time.path.c_str());
 		return false;
 	}
-	time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.window_us * 1000U);
+	time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.max_delay_us * 1000U);
 	return time.conductor != nullptr;
 }
 

@@ -64,9 +64,10 @@ class Bench:
                          "-d", str(config), *(["-t", str(clocks)] if clocks else []),
                          "--console-log", str(console), "--log", str(log), str(elf or source / f"{program}.elf")]
 
-    def run(self, *machines):
+    def run(self, *machines, delay=None):
         """Exit status, stderr and what each machine wrote"""
-        words = [word for _, group in machines for word in group]
+        words = ["--max-delay", str(delay)] if delay is not None else []
+        words += [word for _, group in machines for word in group]
         result = subprocess.run([self.host, *words], cwd=self.directory, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, text=True, errors="replace", timeout=60)
         return result.returncode, result.stderr, [console.read_bytes() if console.exists() else b""
@@ -109,6 +110,16 @@ def test_mix(bench):
     check("each machine tells its width", errors.count("32-bit addresses") == 2 and errors.count("64-bit addresses") == 2)
 
 
+def test_shared_time(bench):
+    """With the clocks kept together each machine does what it does alone, and one that ends holds up nobody."""
+    machines = (bench.m_stm32, lambda: bench.m_armv8a("insn"), lambda: bench.m_armv8a("smp", 4))
+    alone = [bench.run(machine())[2][0] for machine in machines]
+    for delay in (None, 100, 0):
+        status, errors, consoles = bench.run(*(machine() for machine in machines), delay=delay)
+        check(f"--max-delay {delay}: as in separate runs", status == 0 and consoles == alone and all(alone),
+              f"status {status}, {errors[-300:]!r}")
+
+
 def test_survivors(bench):
     """A machine that ends, of either kind and in either place, leaves the others running."""
     stm32 = bench.run(bench.m_stm32())[2][0]
@@ -132,10 +143,10 @@ def test_survivors(bench):
               f"status {status}, {errors[-300:]!r}")
 
 
-def test_interrupt(bench):
+def test_interrupt(bench, words=(), name="Ctrl+C ends all"):
     """Ctrl+C ends machines without an end clock."""
     machines = (bench.m_stm32(None), bench.m_armv8a(clocks=None))
-    process = subprocess.Popen([bench.host, *(word for _, group in machines for word in group)], cwd=bench.directory,
+    process = subprocess.Popen([bench.host, *words, *(word for _, group in machines for word in group)], cwd=bench.directory,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     limit = time.monotonic() + 20
     while time.monotonic() < limit and not all(c.exists() and c.stat().st_size for c, _ in machines):
@@ -146,7 +157,7 @@ def test_interrupt(bench):
     except subprocess.TimeoutExpired:
         process.kill()
         status = "none: it went on"
-    check("Ctrl+C ends all", status == 0, f"status {status}")
+    check(name, status == 0, f"status {status}")
 
 
 def test_refusals(bench):
@@ -160,6 +171,9 @@ def test_refusals(bench):
     bench.refused("no such module", ["--machine", "--cpu", "none.so", *stm32[3:]], "none.so")
     bench.refused("not a module", ["--machine", "--cpu", str(other), *stm32[3:]], "other.so")
     bench.refused("words before --machine", ["-c1", *stm32], "options must follow --machine")
+    for value in ("", "1ms", "-1", "1000001"):
+        bench.refused(f"--max-delay '{value}'", ["--max-delay", value, *stm32], "--max-delay")
+    bench.refused("no such time module", ["--time", "none.so", *stm32], "none.so")
     bench.refused("no such program", [*stm32, *armv8a[:-1], "none.elf"], "machine group 1")
     bench.refused("--console tcp", [*stm32, *armv8a[:-1], "--console", "tcp", armv8a[-1]], "--console tcp is not available")
     bench.refused("two keyboards", [*stm32[:-1], "--console", "stdio", stm32[-1],
@@ -177,8 +191,9 @@ def main():
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         bench = Bench(arguments, pathlib.Path(directory))
-        for test in (test_mix, test_survivors, test_interrupt, test_refusals):
+        for test in (test_mix, test_shared_time, test_survivors, test_interrupt, test_refusals):
             test(bench)
+        test_interrupt(bench, ("--max-delay", "0"), "Ctrl+C ends all, each running freely")
     print(f"{len(failures)} failures")
     return 1 if failures else 0
 

@@ -4,13 +4,17 @@
 #include <stdint.h>
 
 /*
- * A time module: a shared library that keeps the clocks of athrill3-hetero's
- * machines together (--time <module>). The host is the conductor's side and
+ * A time module keeps the clocks of athrill3-hetero's machines together: its own
+ * conductor, or a shared library (--time <module>). The host is the conductor's side and
  * each machine a client of it: before a machine passes the time it was
  * allowed, it asks for more, and waits until the others have come near enough.
  * Without a module the machines do not wait for each other.
  *
- * Times are nanoseconds since the start of the run. The library's symbol is
+ * Times are nanoseconds since the start of the run, the only unit that machines of
+ * different frequencies share. A window is a whole number of microseconds, and CPU
+ * frequencies are whole MHz: so the end of a window is a whole clock of each machine.
+ * A machine tells its time from its count of clocks and never adds up times, so
+ * nothing is lost by rounding. The library's symbol is
  * ATHRILL_TIME_MODULE_SYMBOL, an AthrillTimeModuleFunction.
  */
 #ifdef __cplusplus
@@ -27,7 +31,7 @@ typedef struct AthrillTimeConductor AthrillTimeConductor;
 typedef struct {
 	uint32_t magic;
 	uint32_t abi;
-	/* window_ns: how far one machine may be ahead of another. NULL: it said why on stderr. */
+	/* window_ns: how far one machine may be ahead of another (--max-delay). NULL: it said why on stderr. */
 	AthrillTimeConductor *(*create)(uint32_t machine_num, uint64_t window_ns);
 	/*
 	 * Called by the machine's thread at now_ns, the time it has reached: waits until the machine may go on, and

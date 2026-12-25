@@ -50,14 +50,18 @@ build-hetero/athrill3-hetero \
 
 ## Keep the clocks together
 
-Without more, the machines do not wait for each other: each runs as fast as it can, or in real time with
-`DEBUG_FUNC_REAL_TIME 1`, and does what it does alone.
+The machines share one time: none is behind another by more than 1 ms, or `--max-delay <usec>` before the first
+`--machine`. `athrill3-hetero` cuts time into windows of this length. Each machine runs to the end of a window and waits
+there until all have reached it, so where it waits is the same in every run. A machine that ends is not waited for.
 
-`--time <module>`, before the first `--machine`, loads a library that keeps their clocks together: no machine is ahead
-of another by more than `--time-window <usec>` (1000). A machine asks the library when it has reached the time it was
-allowed, and nowhere else. CPUs of different frequencies share the time, not the count of clocks. A machine that ends
-is not waited for. The interface is [athrill_time_module.h](../src/inc/athrill_time_module.h); the core has no such
-library itself.
+With `--max-delay 0` the machines do not wait for each other: each runs as fast as it can, or in real time with
+`DEBUG_FUNC_REAL_TIME 1`.
+
+The time is in nanoseconds since the start, not a count of clocks: the CPUs may have different frequencies. With
+frequencies of whole MHz the end of a window is a whole clock of each.
+
+`--time <module>` loads a library that keeps the clocks together in place of `athrill3-hetero`, for example to share the
+time with other programs. The interface is [athrill_time_module.h](../src/inc/athrill_time_module.h).
 
 ## What is not there yet
 
@@ -80,5 +84,6 @@ A target takes part when it supports several machines (`ATHRILL_TARGET_SUPPORTS_
 python3 test/hetero/run.py --host <athrill3-hetero> --stm32 <athrill-cpu-stm32.so> --armv8a <athrill-cpu-armv8a.so>
 ```
 
-It compares four machines with separate runs, ends and breaks single machines while others run, and checks Ctrl+C and
+`athrill_conductor_test`, a target of `src/hetero`, tests the shared time without CPUs. `run.py` compares four machines
+with separate runs, also with their clocks together, ends and breaks single machines while others run, and checks Ctrl+C and
 the messages for wrong command lines.

@@ -1,0 +1,120 @@
+/*
+ * athrill-conductor: keeps the clocks of the machines in one process together.
+ *
+ * Time is cut into windows of equal length. A machine may run to the end of
+ * the window that the slowest machine is in, and waits there:
+ *
+ *   allowed = (slowest / window + 1) * window
+ *
+ * So no machine is ahead of another by more than a window, and where a machine
+ * stops does not depend on how fast the threads run.
+ */
+#include "athrill_conductor.h"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+struct AthrillTimeConductor {
+	struct Machine {
+		uint64_t now = 0;
+		bool running = true;
+	};
+
+	AthrillTimeConductor(uint32_t machine_num, uint64_t window_ns) : window(window_ns), machines(machine_num) {}
+
+	const uint64_t window;
+	std::mutex mutex;			// of machines, and of what the waiting ones look at
+	std::condition_variable changed;
+	std::vector<Machine> machines;
+	std::atomic<uint64_t> allowed{0};
+	std::atomic<bool> stopped{false};
+
+	// After a change of machines, with the mutex: tells the others when they may go on.
+	void update()
+	{
+		uint64_t slowest = UINT64_MAX;
+
+		for (const auto &machine : machines) {
+			if (machine.running) {
+				slowest = std::min(slowest, machine.now);
+			}
+		}
+		if (slowest == UINT64_MAX) {
+			return;
+		}
+		const uint64_t next = (slowest / window + 1U) * window;
+		if (next != allowed.load(std::memory_order_relaxed)) {
+			allowed.store(next, std::memory_order_release);
+			changed.notify_all();
+		}
+	}
+
+	bool may_pass(uint64_t now_ns) const
+	{
+		return allowed.load(std::memory_order_acquire) > now_ns || stopped.load(std::memory_order_acquire);
+	}
+};
+
+namespace {
+// The others are mostly near: looking again for a moment costs less than to sleep and wake up.
+constexpr int LOOKS_BEFORE_SLEEP = 200;
+
+AthrillTimeConductor *create(uint32_t machine_num, uint64_t window_ns)
+{
+	return new AthrillTimeConductor(machine_num, window_ns);
+}
+
+uint64_t advance(AthrillTimeConductor *conductor, uint32_t machine, uint64_t now_ns)
+{
+	{
+		std::lock_guard<std::mutex> lock(conductor->mutex);
+		conductor->machines[machine].now = now_ns;
+		conductor->update();
+	}
+	for (int i = 0; i < LOOKS_BEFORE_SLEEP && !conductor->may_pass(now_ns); i++) {
+		std::this_thread::yield();
+	}
+	if (!conductor->may_pass(now_ns)) {
+		std::unique_lock<std::mutex> lock(conductor->mutex);
+		conductor->changed.wait(lock, [conductor, now_ns] { return conductor->may_pass(now_ns); });
+	}
+	if (conductor->stopped.load(std::memory_order_acquire)) {
+		return now_ns + conductor->window;
+	}
+	return conductor->allowed.load(std::memory_order_acquire);
+}
+
+void leave(AthrillTimeConductor *conductor, uint32_t machine)
+{
+	std::lock_guard<std::mutex> lock(conductor->mutex);
+
+	conductor->machines[machine].running = false;
+	conductor->update();
+}
+
+void stop(AthrillTimeConductor *conductor)
+{
+	std::lock_guard<std::mutex> lock(conductor->mutex);
+
+	conductor->stopped.store(true, std::memory_order_release);
+	conductor->changed.notify_all();
+}
+
+void destroy(AthrillTimeConductor *conductor)
+{
+	delete conductor;
+}
+
+const AthrillTimeModule conductor_module = {
+	ATHRILL_TIME_MODULE_MAGIC, ATHRILL_TIME_MODULE_ABI, create, advance, leave, stop, destroy,
+};
+}
+
+const AthrillTimeModule *athrill_conductor()
+{
+	return &conductor_module;
+}
