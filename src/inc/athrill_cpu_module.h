@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "athrill_sim_time.h"
+
 /*
  * A CPU module: a target together with its own copy of the Athrill core, in a
  * shared library. athrill3-hetero loads one for each kind of CPU and runs
@@ -18,16 +20,16 @@ extern "C" {
 
 #define ATHRILL_CPU_MODULE_MAGIC 0x4D435041U
 /* Counts up with every change of this file: host and module must have the same. */
-#define ATHRILL_CPU_MODULE_ABI 2U
+#define ATHRILL_CPU_MODULE_ABI 3U
 #define ATHRILL_CPU_MODULE_SYMBOL "athrill_cpu_module"
 
 typedef struct AthrillCpuMachine AthrillCpuMachine;
 
 /*
  * Called by the machine's thread when it has reached the time it was allowed, first at 0. Returns the time up to
- * which it may run, after waiting if it has to. Nanoseconds since the start of the run.
+ * which it may run, after waiting if it has to.
  */
-typedef uint64_t (*AthrillTimeGate)(void *context, uint64_t now_ns);
+typedef AthrillSimTime (*AthrillTimeGate)(void *context, AthrillSimTime now);
 
 typedef struct {
 	uint32_t magic;

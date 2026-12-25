@@ -14,6 +14,7 @@ extern "C" {
 #endif
 }
 #include "console_input.h"
+#include "cpu_clock.h"
 
 class alignas(128) MachineClock final {
 public:
@@ -29,8 +30,8 @@ public:
 	void pace_real_time(uint64 clock, uint32 cpu_freq);
 	void report_progress(uint64 clock, uint32 cpu_freq);
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
-	// Several machines may share a time: returns the time in ns up to which this one may run (athrill_time_module.h).
-	using TimeGate = uint64_t (*)(void *context, uint64_t now_ns);
+	// Several machines may share a time: returns the time up to which this one may run (athrill_time_module.h).
+	using TimeGate = AthrillSimTime (*)(void *context, AthrillSimTime now);
 	void set_time_gate(TimeGate gate, void *context) { time_gate = gate; time_gate_context = context; }
 	bool has_time_gate() const { return time_gate != nullptr; }
 	void keep_shared_time(uint32 cpu_freq);

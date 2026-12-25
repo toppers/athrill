@@ -220,11 +220,11 @@ bool load_modules(Machines &machines)
 	return true;
 }
 
-uint64_t advance(void *context, uint64_t now_ns)
+AthrillSimTime advance(void *context, AthrillSimTime now)
 {
 	const auto *client = static_cast<const TimeClient *>(context);
 
-	return client->time->module->advance(client->time->conductor, client->machine, now_ns);
+	return client->time->module->advance(client->time->conductor, client->machine, now);
 }
 
 // All machines are ready before the first one runs. Returns an exit status.

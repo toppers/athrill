@@ -38,7 +38,7 @@ void play(AthrillTimeConductor *conductor, std::deque<Player> &players, uint32_t
 	uint64_t allowed = 0;
 
 	while (me.now.load() < me.end) {
-		allowed = module.advance(conductor, index, me.now.load());
+		allowed = module.advance(conductor, index, {me.now.load()}).ns;
 		me.grants.push_back(allowed);
 		if (random() % 8 == 0) {
 			std::this_thread::sleep_for(std::chrono::microseconds(random() % 100));
@@ -108,7 +108,7 @@ void test_stop()
 	std::atomic<bool> returned{false};
 	uint64_t allowed = 0;
 	std::thread waiting([&] {
-		allowed = module.advance(conductor, 0, 1000);
+		allowed = module.advance(conductor, 0, {1000}).ns;
 		returned.store(true);
 	});
 
@@ -118,7 +118,7 @@ void test_stop()
 	waiting.join();
 	check("a machine waits for the slowest one", waited);
 	check("stop() lets it go on", allowed > 1000);
-	check("after stop() nobody waits", module.advance(conductor, 1, 5000) > 5000);
+	check("after stop() nobody waits", module.advance(conductor, 1, {5000}).ns > 5000);
 	module.destroy(conductor);
 }
 
@@ -127,9 +127,9 @@ void test_inside()
 {
 	AthrillTimeConductor *conductor = module.create(1, 1000);
 
-	check("asked at the start", module.advance(conductor, 0, 0) == 1000);
-	check("asked inside a window", module.advance(conductor, 0, 1999) == 2000);
-	check("asked at the end of a window", module.advance(conductor, 0, 2000) == 3000);
+	check("asked at the start", module.advance(conductor, 0, {0}).ns == 1000);
+	check("asked inside a window", module.advance(conductor, 0, {1999}).ns == 2000);
+	check("asked at the end of a window", module.advance(conductor, 0, {2000}).ns == 3000);
 	module.destroy(conductor);
 }
 }

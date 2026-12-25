@@ -341,15 +341,14 @@ uint64 MachineClock::batch_budget() const
  */
 void MachineClock::keep_shared_time(uint32 cpu_freq)
 {
+	const CpuClock cpu_clock(cpu_freq);
+
 	while (device_clock.clock >= time_gate_clock) {
 		if (stop_requested.load(std::memory_order_relaxed)) {
 			time_gate_clock = device_clock.clock + 1U;
 			return;
 		}
-		const uint64 allowed_ns = time_gate(time_gate_context, (device_clock.clock * 1000U) / cpu_freq);
-
-		/* Rounded up: every clock that begins before the allowed time, so that the next question is past it. */
-		time_gate_clock = (allowed_ns * cpu_freq + 999U) / 1000U;
+		time_gate_clock = cpu_clock.first_clock_at(time_gate(time_gate_context, cpu_clock.time_of(device_clock.clock)));
 		device_clock.min_intr_interval = 1U;
 	}
 	if ((device_clock.min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL)

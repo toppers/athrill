@@ -57,8 +57,9 @@ there until all have reached it, so where it waits is the same in every run. A m
 With `--max-delay 0` the machines do not wait for each other: each runs as fast as it can, or in real time with
 `DEBUG_FUNC_REAL_TIME 1`.
 
-The time is in nanoseconds since the start, not a count of clocks: the CPUs may have different frequencies. With
-frequencies of whole MHz the end of a window is a whole clock of each.
+The machines share the time since the start (`AthrillSimTime`), not a count of clocks: their CPUs may have different
+frequencies. Only a machine's `CpuClock` turns one into the other. With frequencies of whole MHz the end of a window is
+a whole clock of each.
 
 `--time <module>` loads a library that keeps the clocks together in place of `athrill3-hetero`, for example to share the
 time with other programs. The interface is [athrill_time_module.h](../src/inc/athrill_time_module.h).
@@ -84,6 +85,6 @@ A target takes part when it supports several machines (`ATHRILL_TARGET_SUPPORTS_
 python3 test/hetero/run.py --host <athrill3-hetero> --stm32 <athrill-cpu-stm32.so> --armv8a <athrill-cpu-armv8a.so>
 ```
 
-`athrill_conductor_test`, a target of `src/hetero`, tests the shared time without CPUs. `run.py` compares four machines
+`athrill_conductor_test` and `athrill_cpu_clock_test`, targets of `src/hetero`, test the shared time without CPUs. `run.py` compares four machines
 with separate runs, also with their clocks together, ends and breaks single machines while others run, and checks Ctrl+C and
 the messages for wrong command lines.

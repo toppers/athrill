@@ -26,6 +26,7 @@ struct AthrillTimeConductor {
 
 	AthrillTimeConductor(uint32_t machine_num, uint64_t window_ns) : window(window_ns), machines(machine_num) {}
 
+	// All times in nanoseconds.
 	const uint64_t window;
 	std::mutex mutex;			// of machines, and of what the waiting ones look at
 	std::condition_variable changed;
@@ -37,19 +38,21 @@ struct AthrillTimeConductor {
 	void update()
 	{
 		uint64_t slowest = UINT64_MAX;
+		bool any_running = false;
 
 		for (const auto &machine : machines) {
 			if (machine.running) {
 				slowest = std::min(slowest, machine.now);
+				any_running = true;
 			}
 		}
-		if (slowest == UINT64_MAX) {
-			return;
+		if (!any_running) {
+			return;		// nobody is left to be told
 		}
 		const uint64_t next = (slowest / window + 1U) * window;
 		if (next != allowed.load(std::memory_order_relaxed)) {
 			allowed.store(next, std::memory_order_release);
-			changed.notify_all();
+			changed.notify_all();	// wakes the machines that sleep in advance()
 		}
 	}
 
@@ -68,8 +71,10 @@ AthrillTimeConductor *create(uint32_t machine_num, uint64_t window_ns)
 	return new AthrillTimeConductor(machine_num, window_ns);
 }
 
-uint64_t advance(AthrillTimeConductor *conductor, uint32_t machine, uint64_t now_ns)
+AthrillSimTime advance(AthrillTimeConductor *conductor, uint32_t machine, AthrillSimTime now)
 {
+	const uint64_t now_ns = now.ns;
+
 	{
 		std::lock_guard<std::mutex> lock(conductor->mutex);
 		conductor->machines[machine].now = now_ns;
@@ -83,9 +88,9 @@ uint64_t advance(AthrillTimeConductor *conductor, uint32_t machine, uint64_t now
 		conductor->changed.wait(lock, [conductor, now_ns] { return conductor->may_pass(now_ns); });
 	}
 	if (conductor->stopped.load(std::memory_order_acquire)) {
-		return now_ns + conductor->window;
+		return {now_ns + conductor->window};
 	}
-	return conductor->allowed.load(std::memory_order_acquire);
+	return {conductor->allowed.load(std::memory_order_acquire)};
 }
 
 void leave(AthrillTimeConductor *conductor, uint32_t machine)
