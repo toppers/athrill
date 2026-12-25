@@ -336,6 +336,8 @@ uint64 MachineClock::batch_budget() const
 /*
  * The machine is about to run the instruction of the current clock: waits when that is past the shared time, and
  * lets neither a batch nor a skip go further than it. cpu_freq is in MHz.
+ * The devices look again right after a wait: what the other machines did up to then is complete only now, and
+ * what the devices said about their next event did not know it.
  */
 void MachineClock::keep_shared_time(uint32 cpu_freq)
 {
@@ -345,6 +347,7 @@ void MachineClock::keep_shared_time(uint32 cpu_freq)
 			return;
 		}
 		time_gate_clock = time_gate(time_gate_context, (device_clock.clock * 1000U) / cpu_freq) * cpu_freq / 1000U;
+		device_clock.min_intr_interval = 1U;
 	}
 	if ((device_clock.min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL)
 		&& ((time_gate_clock - device_clock.clock) < device_clock.min_intr_interval)) {
