@@ -8,10 +8,10 @@
  * conductor, or a shared library (--time <module>). The host is the conductor's side and
  * each machine a client of it: before a machine passes the time it was
  * allowed, it asks for more, and waits until the others have come near enough.
- * Without a module the machines do not wait for each other.
+ * With --max-delay 0 there is no module, and the machines do not wait for each other.
  *
  * Times are nanoseconds since the start of the run, the only unit that machines of
- * different frequencies share. A window is a whole number of microseconds, and CPU
+ * different frequencies share. A window is a whole number of microseconds, and the CPUs'
  * frequencies are whole MHz: so the end of a window is a whole clock of each machine.
  * A machine tells its time from its count of clocks and never adds up times, so
  * nothing is lost by rounding. The library's symbol is

@@ -346,7 +346,10 @@ void MachineClock::keep_shared_time(uint32 cpu_freq)
 			time_gate_clock = device_clock.clock + 1U;
 			return;
 		}
-		time_gate_clock = time_gate(time_gate_context, (device_clock.clock * 1000U) / cpu_freq) * cpu_freq / 1000U;
+		const uint64 allowed_ns = time_gate(time_gate_context, (device_clock.clock * 1000U) / cpu_freq);
+
+		/* Rounded up: every clock that begins before the allowed time, so that the next question is past it. */
+		time_gate_clock = (allowed_ns * cpu_freq + 999U) / 1000U;
 		device_clock.min_intr_interval = 1U;
 	}
 	if ((device_clock.min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL)
