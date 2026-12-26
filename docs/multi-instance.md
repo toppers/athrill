@@ -108,7 +108,9 @@ allowed                     ^ when B is here, it moves on by a window
   machine stops would depend on the threads, and no run would repeat.
 - There is no thread for the conductor. The machine that arrives last moves the time on, and wakes the others.
 - Inside a window a machine asks nobody: it compares its clock with the time it was allowed
-  (`MachineClock::keep_shared_time()`), and no batch of instructions goes past it.
+  (`MachineClock::wait_for_shared_time()`), and no batch of instructions, no skip and no JIT block goes past it.
+- At the end of a window a machine waits before its devices and its CPU do anything. So the devices see all that the
+  others did up to then.
 - A waiting machine looks again for a moment before it sleeps, as the others are mostly near.
 - A machine that ends is not waited for.
 
@@ -185,9 +187,11 @@ run. Exchange with a simulator counts as communication too.
 
 ```bash
 cmake -S test/machines -B build-machines && cmake --build build-machines && ctest --test-dir build-machines
-python3 test/machines/run.py --host <athrill3> --stm32 <athrill-cpu-stm32.so> --armv8a <athrill-cpu-armv8a.so>
+python3 test/machines/run.py --host <athrill3> --stm32 <athrill-cpu-stm32.so> --armv8a <athrill-cpu-armv8a.so> \
+  --time-check build-machines/athrill_time_check.so
 ```
 
 The first tests the shared time and the conversion of clocks without CPUs. The second compares several machines with
-separate runs, with their clocks together and without, ends and breaks single machines while others run, and checks
+separate runs, with their clocks together and without, looks whether every machine stops exactly at the shared time (at
+different frequencies, with the JIT, batches and skipped clocks), ends and breaks single machines while others run, and checks
 Ctrl+C and the messages for wrong command lines.

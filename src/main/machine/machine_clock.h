@@ -34,7 +34,8 @@ public:
 	using TimeGate = AthrillSimTime (*)(void *context, AthrillSimTime now);
 	void set_time_gate(TimeGate gate, void *context) { time_gate = gate; time_gate_context = context; }
 	bool has_time_gate() const { return time_gate != nullptr; }
-	void keep_shared_time(uint32 cpu_freq);
+	void wait_for_shared_time(uint32 cpu_freq);
+	void limit_to_shared_time();
 #endif
 	uint64 get_end_clock() const { return end_clock; }
 	void set_end_clock(uint64 clock) { end_clock = clock; }

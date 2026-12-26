@@ -93,8 +93,29 @@ class Bench:
               f"status {result.returncode}, {result.stderr[-300:]!r}")
 
 
-def undefined_at_entry(elf, address_size, work):
-    """The program with undefined instructions at its entry"""
+UNDEFINED = {32: b"\x00\xde" * 2, 64: bytes(4)}
+# Armv8-A, on a board with a GIC: sets the virtual timer and sleeps until it is there, again and again
+SLEEPER = b"".join(word.to_bytes(4, "little") for word in (
+    0xd2a10001,  # mov x1, #0x08000000       the distributor
+    0xd2a10022,  # mov x2, #0x08010000       the CPU interface
+    0x52800060,  # mov w0, #3
+    0xb9000020,  # str w0, [x1]              GICD_CTLR
+    0xb9000040,  # str w0, [x2]              GICC_CTLR
+    0x52801fe0,  # mov w0, #0xff
+    0xb9000440,  # str w0, [x2, #4]          GICC_PMR
+    0x52a10000,  # mov w0, #0x08000000       interrupt 27
+    0xb9010020,  # str w0, [x1, #0x100]      GICD_ISENABLER0
+    0xd2800020,  # mov x0, #1
+    0xd51be320,  # msr cntv_ctl_el0, x0
+    0xd2827100,  # again: mov x0, #5000      about 93 usec
+    0xd51be300,  # msr cntv_tval_el0, x0
+    0xd503207f,  # wfi
+    0x17fffffd,  # b again
+))
+
+
+def with_entry(elf, address_size, code, work):
+    """The program with other instructions at its entry"""
     data = bytearray(elf.read_bytes())
     wide = address_size == 64
     entry = int.from_bytes(data[24:32] if wide else data[24:28], "little") & ~1
@@ -105,8 +126,8 @@ def undefined_at_entry(elf, address_size, work):
         fields = (header[8:16], header[16:24], header[32:40]) if wide else (header[4:8], header[8:12], header[16:20])
         place, address, length = (int.from_bytes(field, "little") for field in fields)
         if address <= entry < address + length:
-            data[place + entry - address:place + entry - address + 4] = bytes(4) if wide else b"\x00\xde" * 2
-    path = work / f"undefined-{address_size}.elf"
+            data[place + entry - address:place + entry - address + len(code)] = code
+    path = work / f"entry-{address_size}-{len(code)}.elf"
     path.write_bytes(data)
     return path
 
@@ -135,7 +156,8 @@ def test_shared_time(bench):
 
 def test_boundaries(bench, module):
     """No machine runs past the time it was allowed: not with other frequencies, batches, the JIT or skipped clocks."""
-    seconds = 0.2
+    seconds = 0.01
+    sleeper = with_entry(bench.programs / "interrupt" / "interrupt.elf", 64, SLEEPER, bench.directory)
     skip = {"DEBUG_FUNC_ENABLE_SKIP_CLOCK": 1}
     jit = {"DEVICE_CONFIG_ARMV8A_JIT": 1, "DEVICE_CONFIG_ARMV8A_JIT_THRESHOLD": 0}
     kinds = (("one by one", {"DEBUG_FUNC_ENABLE_SKIP_CLOCK": 0}, {}), ("skipped clocks", skip, skip), ("JIT", jit, jit),
@@ -145,7 +167,7 @@ def test_boundaries(bench, module):
         for delay in (1000, 7):
             machines, clocks = [], []
             for frequency, make, settings in ((216, bench.m_stm32, stm32), (480, bench.m_stm32, stm32),
-                                              (100, lambda **words: bench.m_armv8a("tasks", **words), armv8a),
+                                              (100, lambda **words: bench.m_armv8a("interrupt", elf=sleeper, **words), armv8a),
                                               (333, lambda **words: bench.m_armv8a("insn", **words), armv8a)):
                 clocks.append(int(seconds * frequency * 1_000_000))
                 machines.append(make(clocks=clocks[-1], settings={**settings, "DEVICE_CPU_FREQ": frequency}))
@@ -189,10 +211,11 @@ def test_survivors(bench):
         check(f"{name}: the others run on", status == 0 and same, errors[-300:])
     # An Armv8-A core without a handler ends its machine; a Cortex-M locks up, and its machine goes on.
     for name, broken, others, expected, ends in (
-            ("STM32 fails", bench.m_stm32(elf=undefined_at_entry(bench.hello / "hello.elf", 32, bench.directory)),
+            ("STM32 fails", bench.m_stm32(elf=with_entry(bench.hello / "hello.elf", 32, UNDEFINED[32], bench.directory)),
              bench.m_armv8a("insn"), armv8a, 0),
             ("Armv8-A fails",
-             bench.m_armv8a(elf=undefined_at_entry(bench.programs / "hello" / "hello.elf", 64, bench.directory)),
+             bench.m_armv8a(elf=with_entry(bench.programs / "hello" / "hello.elf", 64, UNDEFINED[64],
+                                             bench.directory)),
              bench.m_stm32(), stm32, 1)):
         status, errors, consoles = bench.run(broken, others)
         check(f"{name}: the other runs on, and the status tells", status == ends and consoles[1] == expected and not consoles[0],
