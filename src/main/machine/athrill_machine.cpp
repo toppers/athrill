@@ -89,6 +89,11 @@ uint32 athrill_machine_index(void *machine)
 	return static_cast<AthrillMachine *>(machine)->index();
 }
 
+AthrillMachineDeviceBus athrill_machine_device_bus(void *machine)
+{
+	return static_cast<AthrillMachine *>(machine)->device_bus;
+}
+
 Std_ReturnType athrill_machine_get_devcfg_string(void *machine, const char *key, char **value, std_bool echo)
 {
 	return static_cast<AthrillMachine *>(machine)->config.get_devcfg_string(key, value, echo != FALSE);

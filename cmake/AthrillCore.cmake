@@ -172,6 +172,7 @@ if(ATHRILL_ENABLE_MULTI_INSTANCE AND ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE AND 
         "${ATHRILL_SRC_DIR}/main/console_server.cpp"
         "${ATHRILL_SRC_DIR}/main/machine_modules.cpp"
         "${ATHRILL_SRC_DIR}/main/athrill_conductor.cpp"
+        "${ATHRILL_SRC_DIR}/main/device_bus_host.cpp"
         "${ATHRILL_SRC_DIR}/main/athrill_cpu_module.cpp")
 endif()
 if(NOT ATHRILL_TARGET_HAS_CONSOLE_INPUT)

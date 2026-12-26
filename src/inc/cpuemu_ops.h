@@ -5,6 +5,7 @@
 #include "cpu_config.h"
 #include "target_cpu.h"
 #include "cpu_config_ops.h"
+#include "athrill_device_bus.h"
 #ifdef OS_LINUX
 #include <sys/time.h>
 #endif /* OS_LINUX */
@@ -84,6 +85,13 @@ uint32 athrill_machine_index(void *machine);
 Std_ReturnType athrill_machine_get_devcfg_string(void *machine, const char *key, char **value, std_bool echo);
 Std_ReturnType athrill_machine_get_devcfg_value(void *machine, const char *key, uint32 *value);
 Std_ReturnType athrill_machine_get_devcfg_value_hex(void *machine, const char *key, uint32 *value);
+/* The buses between the machines, for the device runtime of the target. ops is NULL without them. */
+typedef struct {
+	const AthrillDeviceBusOps *ops;
+	AthrillDeviceBus *bus;
+	uint32_t machine;	/* for ops->open(): its number on the command line */
+} AthrillMachineDeviceBus;
+AthrillMachineDeviceBus athrill_machine_device_bus(void *machine);
 extern Std_ReturnType cpuemu_get_devcfg_string_pair_at(const char *key, uint32 occurrence,
 	char **first, char **second);
 

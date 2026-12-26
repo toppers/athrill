@@ -105,6 +105,7 @@ public:
 	int reset();
 	MachineClock clock;
 	MachineConfig config;
+	AthrillMachineDeviceBus device_bus{};	// set before starting
 	const MachineProgram *program() { return &loaded_program.table; }
 
 private:

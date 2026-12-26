@@ -33,6 +33,8 @@ struct AthrillTimeConductor {
 	std::vector<Machine> machines;
 	std::atomic<uint64_t> allowed{0};
 	std::atomic<bool> stopped{false};
+	AthrillTimeBoundary work = nullptr;
+	void *work_context = nullptr;
 
 	// After a change of machines, with the mutex: tells the others when they may go on.
 	void update()
@@ -51,6 +53,9 @@ struct AthrillTimeConductor {
 		}
 		const uint64_t next = (slowest / window + 1U) * window;
 		if (next != allowed.load(std::memory_order_relaxed)) {
+			if (work != nullptr && next > window && !stopped.load(std::memory_order_relaxed)) {
+				work(work_context, {next - window});	// all wait: nobody else touches what it works on
+			}
 			allowed.store(next, std::memory_order_release);
 			changed.notify_all();	// wakes the machines that sleep in advance()
 		}
@@ -69,6 +74,12 @@ constexpr int LOOKS_BEFORE_SLEEP = 200;
 AthrillTimeConductor *create(uint32_t machine_num, uint64_t window_ns)
 {
 	return new AthrillTimeConductor(machine_num, window_ns);
+}
+
+void set_boundary(AthrillTimeConductor *conductor, AthrillTimeBoundary work, void *context)
+{
+	conductor->work = work;
+	conductor->work_context = context;
 }
 
 AthrillSimTime advance(AthrillTimeConductor *conductor, uint32_t machine, AthrillSimTime now)
@@ -115,7 +126,7 @@ void destroy(AthrillTimeConductor *conductor)
 }
 
 const AthrillTimeModule conductor_module = {
-	ATHRILL_TIME_MODULE_MAGIC, ATHRILL_TIME_MODULE_ABI, create, advance, leave, stop, destroy,
+	ATHRILL_TIME_MODULE_MAGIC, ATHRILL_TIME_MODULE_ABI, create, set_boundary, advance, leave, stop, destroy,
 };
 }
 

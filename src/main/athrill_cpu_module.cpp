@@ -46,6 +46,11 @@ void set_time_gate(AthrillCpuMachine *machine, AthrillTimeGate gate, void *conte
 	machine->group.machine->clock.set_time_gate(gate, context);
 }
 
+void set_device_bus(AthrillCpuMachine *machine, const AthrillDeviceBusOps *ops, AthrillDeviceBus *bus)
+{
+	machine->group.machine->device_bus = {ops, bus, static_cast<uint32_t>(machine->index)};
+}
+
 int start(AthrillCpuMachine *machine)
 {
 	const MachineError error = machine->group.machine->start_background();
@@ -82,6 +87,7 @@ const AthrillCpuModule module = {
 	create,
 	uses_keyboard,
 	set_time_gate,
+	set_device_bus,
 	start,
 	run,
 	request_stop,

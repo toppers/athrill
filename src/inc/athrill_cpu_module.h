@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "athrill_device_bus.h"
 #include "athrill_sim_time.h"
 
 /*
@@ -20,7 +21,7 @@ extern "C" {
 
 #define ATHRILL_CPU_MODULE_MAGIC 0x4D435041U
 /* Counts up with every change of this file: host and module must have the same. */
-#define ATHRILL_CPU_MODULE_ABI 3U
+#define ATHRILL_CPU_MODULE_ABI 4U
 #define ATHRILL_CPU_MODULE_SYMBOL "athrill_cpu_module"
 
 typedef struct AthrillCpuMachine AthrillCpuMachine;
@@ -49,6 +50,8 @@ typedef struct {
 	int (*uses_keyboard)(const AthrillCpuMachine *machine);
 	/* Before start. Without it the machine runs freely. */
 	void (*set_time_gate)(AthrillCpuMachine *machine, AthrillTimeGate gate, void *context);
+	/* Before start. Without it no device of the machine is connected to another machine. bus is for ops->open(). */
+	void (*set_device_bus)(AthrillCpuMachine *machine, const AthrillDeviceBusOps *ops, AthrillDeviceBus *bus);
 	/* Makes the machine ready to run. Returns an exit status. */
 	int (*start)(AthrillCpuMachine *machine);
 	/* Runs in the calling thread until the end clock, a stop or a failure. Returns an exit status. */

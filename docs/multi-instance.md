@@ -40,6 +40,7 @@ A machine without `--cpu` has the CPU of `athrill3` itself. Which `athrill3` sta
 | only `--machine` | the same for all | the machines do not wait for each other, as before |
 | `--cpu <module>` in a machine's group | any | shared, 1 ms |
 | `--max-delay-usec <usec>` before the first `--machine` | any | shared, with this delay; 0: they do not wait |
+| `--device-bus <module> --bus-config <json>` before the first `--machine` | any | shared, 1 ms |
 
 - Every machine runs in a thread of its own. One that ends leaves the others running.
 - If one machine cannot be created, none runs.
@@ -47,10 +48,27 @@ A machine without `--cpu` has the CPU of `athrill3` itself. Which `athrill3` sta
   status of the machines that is not 0, in their order.
 - All consoles are shown on standard output, mixed. `--console-log <file>` has one machine's alone. One machine may
   use the keyboard, with `--console stdio`.
-- `--console tcp` and `--console-port` work without the options of the table's last two lines only.
+- `--console tcp` and `--console-port` work with the options of the table's first line only.
 - There is one working directory: files that a configuration names without a directory are looked for there, for all
   machines.
 - The machine index that devices see (`ATHRILL_MACHINE_INDEX`) counts from 0 for each kind of CPU.
+
+## Connect machines
+
+No device uses this yet. `athrill-device-bus` carries what the devices of different machines send to each other. It is a
+library that athrill-device builds, and its document tells how to define the buses
+([device-bus.md](https://github.com/hakoniwalab/athrill-device/blob/main/docs/device-bus.md)):
+
+```bash
+athrill3 --device-bus athrill_device_bus.so --bus-config buses.json \
+  --machine --bus telem1=drone1 ... \
+  --machine --cpu athrill-cpu-armv8a.so --bus telem1=drone1 ...
+```
+
+- The Devicetree of a machine names the bus of a device. Devices with the same name are connected.
+- `--bus <name>=<other>` in a machine's group gives its devices another bus. So several machines can have the same
+  Devicetree. A name that no device of the machine has is an error.
+- Without these options no device is connected to another machine.
 
 # Design
 
@@ -74,7 +92,7 @@ Principles
 | Types for time and clocks | in the new code; the rest follows (#122) |
 | One way to run several machines instead of two | planned (#123) |
 | External Physical Interface | planned (hakoniwalab/athrill-device#224) |
-| Lookahead | the rule for devices is decided (hakoniwalab/athrill-device#225), not built |
+| Connections between machines | athrill3's side is built; the devices follow (hakoniwalab/athrill-device#227) |
 
 The whole plan is #119.
 
@@ -146,41 +164,34 @@ CPUs of different frequencies share the time since the start, not a count of clo
 - A window is a whole number of microseconds and a frequency a whole number of MHz, so the end of a window is a whole
   clock of every machine.
 
-## Lookahead
+## Connections between machines
 
-Not built yet. The fixed window makes a machine wait although often nobody has anything to tell it. The aim: machines run
-in parallel until one could hear from another. Then a short delay would cost little.
+The buses are in the process once, in the library of `--device-bus`. A CPU module has a core of its own, so the machines
+reach them only through a table of functions ([athrill_device_bus.h](../src/inc/athrill_device_bus.h)), as they reach
+the conductor.
 
-Inside a machine Athrill already works like this. A batch of instructions goes as far as nothing can happen from outside:
-to the next event of a device, the end of the run, or the time allowed (`MachineClock::batch_budget()`). Between machines
-the question is: when can something from another machine arrive, at the earliest?
+```text
+machines            athrill3 and its conductor         buses
+create, start       set_device_bus() before start
+make their devices  -------------------------------->  open(): a port for each device
+                    all have started ---------------->  ready()
+run a window        ------------- send -------------->  kept for each port
+reach its end, wait
+                    all have come ------------------->  work(): decides who receives what, and when
+may go on           <--------------------------------
+```
 
-A machine cannot know that nothing will come, and going back in time is no way out: a simulator and files cannot go back.
-So the senders have to promise. A device that sends knows its schedule:
-
-| The device | The earliest time at which something leaves the machine |
-|---|---|
-| is sending | the end of the current frame |
-| is idle, and the CPU runs | now and the shortest frame: the next instruction may write |
-| is idle, and the CPU sleeps | the time the CPU wakes up and the shortest frame; but something that arrives may wake it earlier |
-
-For example a character takes about 87 us at 115200 baud, and about 11 us at 921600.
-
-This holds only if a register write does not send. Hence the rule for devices whose data leaves the machine
-(hakoniwalab/athrill-device#225):
-
-1. A register write only books a transmission.
-2. The device sends from its tick, at the end of the frame, and gives that time with the data.
-3. It can always tell the earliest time at which something may leave.
-4. It never sends earlier than it told. This is checked.
-
-The rule is an option for parallel and distributed simulation, off by default. Without it all devices work as today, and
-the fixed window is used. The interface to the conductor stays the same: it returns the time up to which a machine may
-run. Exchange with a simulator counts as communication too.
+- The work is done by the thread of the machine that comes last, while all others wait. So neither the buses nor the
+  machines need a lock, and every run gives the same result.
+- The conductor knows nothing of buses: a time module has one function to call at a boundary (`set_boundary()`).
+- `--bus` is applied by athrill3 when a device opens its port. Neither the device nor the bus knows of it.
+- With `--max-delay-usec 0` the machines do not wait. Then what is sent arrives at once, and runs differ.
+- The device runtime of a target gets the buses from `athrill_machine_device_bus()`.
 
 ## Not there yet
 
-- A connection between machines goes through the devices that connect separate processes, and does not repeat exactly.
+- No device opens a port on a bus yet. A connection between machines goes through the devices that connect separate
+  processes, and does not repeat exactly.
 - Each simulator is connected in its own way.
 
 # Test
@@ -191,7 +202,7 @@ python3 test/machines/run.py --host <athrill3> --stm32 <athrill-cpu-stm32.so> --
   --time-check build-machines/athrill_time_check.so
 ```
 
-The first tests the shared time and the conversion of clocks without CPUs. The second compares several machines with
-separate runs, with their clocks together and without, looks whether every machine stops exactly at the shared time (at
-different frequencies, with the JIT, batches and skipped clocks), ends and breaks single machines while others run, and checks
-Ctrl+C and the messages for wrong command lines.
+The first tests the shared time, the conversion of clocks and athrill3's side of the device bus, without CPUs. The
+second compares several machines with separate runs, with their clocks together and without, looks whether every
+machine stops exactly at the shared time (at different frequencies, with the JIT, batches and skipped clocks), ends
+and breaks single machines while others run, and checks Ctrl+C and the messages for wrong command lines.

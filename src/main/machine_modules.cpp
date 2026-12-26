@@ -20,6 +20,7 @@
 #include "athrill_cpu_module.h"
 #include "athrill_time_module.h"
 #include "athrill_version.h"
+#include "device_bus_host.h"
 extern "C" {
 #include "shared_library.h"
 }
@@ -78,11 +79,15 @@ struct TimeClient {
 int usage()
 {
 	std::fputs("Usage: athrill3 [--max-delay-usec <usec>] [--time <module>] "
-		"--machine [--cpu <module>] <options> <load_file> "
+		"[--device-bus <module> --bus-config <json>] "
+		"--machine [--cpu <module>] [--bus <name>=<other> ...] <options> <load_file> "
 		"[--machine [--cpu <module>] <options> <load_file> ...]\n"
 		"  --cpu <module>  another CPU: a library that its target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
 		"  --max-delay-usec <usec>  how far one machine may be behind another (1000); 0: they do not wait for each other\n"
 		"  --time <module> a library that keeps the clocks together in place of athrill3 (inc/athrill_time_module.h)\n"
+		"  --device-bus <module>  athrill-device-bus: a library of athrill-device that connects the machines' devices\n"
+		"  --bus-config <json>  defines its buses\n"
+		"  --bus <name>=<other>  the devices of this machine that ask for bus name get other\n"
 		"  <options>       as after athrill3 --machine; --console tcp is not available with these options\n", stderr);
 	return 1;
 }
@@ -106,9 +111,11 @@ bool install_signals()
 		&& std::signal(SIGPIPE, SIG_IGN) != SIG_ERR;
 }
 
-// The words of each --machine; --cpu <module> is for the host, the others are for the module.
-bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
+// The words of each --machine; --cpu <module> and --bus <name>=<other> are for the host, the others are for the module.
+bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, DeviceBusHost &bus)
 {
+	bool renamed = false;
+
 	for (int i = 1; i < argc; i++) {
 		if (std::strcmp(argv[i], "--machine") == 0) {
 			machines.emplace_back();
@@ -116,6 +123,14 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
 		}
 		if (machines.empty() && std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
 			time.path = argv[++i];
+			continue;
+		}
+		if (machines.empty() && std::strcmp(argv[i], "--device-bus") == 0 && i + 1 < argc) {
+			bus.path = argv[++i];
+			continue;
+		}
+		if (machines.empty() && std::strcmp(argv[i], "--bus-config") == 0 && i + 1 < argc) {
+			bus.config = argv[++i];
 			continue;
 		}
 		if (machines.empty() && std::strcmp(argv[i], "--max-delay-usec") == 0 && i + 1 < argc) {
@@ -132,6 +147,15 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
 			return false;
 		}
 		Machine &machine = machines.back();
+		if (std::strcmp(argv[i], "--bus") == 0) {
+			if (i + 1 == argc || !bus.rename(machines.size() - 1, argv[i + 1])) {
+				std::fprintf(stderr, "ERROR: machine group %zu: --bus needs <name>=<other>\n", machines.size() - 1);
+				return false;
+			}
+			renamed = true;
+			i++;
+			continue;
+		}
 		if (std::strcmp(argv[i], "--cpu") != 0) {
 			machine.args.push_back(argv[i]);
 			continue;
@@ -142,30 +166,21 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
 		}
 		machine.path = argv[++i];
 	}
+	if (bus.path.empty() != bus.config.empty()) {
+		std::fputs("ERROR: --device-bus and --bus-config need each other\n", stderr);
+		return false;
+	}
+	if (renamed && !bus.is_used()) {
+		std::fputs("ERROR: --bus needs --device-bus\n", stderr);
+		return false;
+	}
 	return !machines.empty();
 }
 
-// Modules stay loaded to the end of the process: their exit handlers may still run.
-void *load_symbol(const std::string &path, const char *symbol)
+// is_needed: also for a single machine
+bool load_time(SharedTime &time, size_t machine_num, bool is_needed)
 {
-	char error[512] = "";
-	// Without a directory the system would look in its own places only.
-	const std::string file = (path.find('/') == std::string::npos) ? "./" + path : path;
-	auto library = athrill_shared_library_open(file.c_str(), error, sizeof(error));
-	if (library == nullptr) {
-		std::fprintf(stderr, "ERROR: %s: %s\n", path.c_str(), error);
-		return nullptr;
-	}
-	void *address = athrill_shared_library_symbol(library, symbol, error, sizeof(error));
-	if (address == nullptr) {
-		std::fprintf(stderr, "ERROR: %s has no %s: it is not such a module of athrill3\n", path.c_str(), symbol);
-	}
-	return address;
-}
-
-bool load_time(SharedTime &time, size_t machine_num)
-{
-	if (time.max_delay_us == 0 || (time.path.empty() && machine_num == 1)) {
+	if (time.max_delay_us == 0 || (time.path.empty() && machine_num == 1 && !is_needed)) {
 		return true;
 	}
 	if (time.path.empty()) {
@@ -173,7 +188,7 @@ bool load_time(SharedTime &time, size_t machine_num)
 		time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.max_delay_us * 1000U);
 		return true;
 	}
-	auto function = reinterpret_cast<AthrillTimeModuleFunction>(load_symbol(time.path, ATHRILL_TIME_MODULE_SYMBOL));
+	auto function = reinterpret_cast<AthrillTimeModuleFunction>(load_module_symbol(time.path, ATHRILL_TIME_MODULE_SYMBOL));
 	if (function == nullptr) {
 		return false;
 	}
@@ -189,7 +204,7 @@ bool load_time(SharedTime &time, size_t machine_num)
 
 const AthrillCpuModule *load_module(const std::string &path)
 {
-	auto function = reinterpret_cast<AthrillCpuModuleFunction>(load_symbol(path, ATHRILL_CPU_MODULE_SYMBOL));
+	auto function = reinterpret_cast<AthrillCpuModuleFunction>(load_module_symbol(path, ATHRILL_CPU_MODULE_SYMBOL));
 	const AthrillCpuModule *module = (function != nullptr) ? function() : nullptr;
 	if (module == nullptr || module->magic != ATHRILL_CPU_MODULE_MAGIC) {
 		std::fprintf(stderr, "ERROR: %s is not a CPU module of athrill3\n", path.c_str());
@@ -227,7 +242,7 @@ AthrillSimTime advance(void *context, AthrillSimTime now)
 }
 
 // All machines are ready before the first one runs. Returns an exit status.
-int create(Machines &machines, std::deque<TimeClient> &clients)
+int create(Machines &machines, std::deque<TimeClient> &clients, DeviceBusHost &bus)
 {
 	bool keyboard_claimed = false;
 
@@ -257,6 +272,11 @@ int create(Machines &machines, std::deque<TimeClient> &clients)
 			machine.module->set_time_gate(machine.handle, advance, &client);
 		}
 	}
+	for (auto &machine : machines) {
+		if (bus.is_used() && machine.handle != nullptr) {
+			machine.module->set_device_bus(machine.handle, bus.ops(), bus.buses());
+		}
+	}
 	for (size_t i = 0; i < machines.size() && !interrupted.load(std::memory_order_relaxed); i++) {
 		int status = machines[i].module->start(machines[i].handle);
 
@@ -264,7 +284,7 @@ int create(Machines &machines, std::deque<TimeClient> &clients)
 			return status;
 		}
 	}
-	return 0;
+	return interrupted.load(std::memory_order_relaxed) || bus.ready() ? 0 : 1;
 }
 
 void stop(Machines &machines, const SharedTime &time)
@@ -323,11 +343,30 @@ int run(Machines &machines, const SharedTime &time)
 }
 }
 
+// Modules stay loaded to the end of the process: their exit handlers may still run.
+void *load_module_symbol(const std::string &path, const char *symbol)
+{
+	char error[512] = "";
+	// Without a directory the system would look in its own places only.
+	const std::string file = (path.find('/') == std::string::npos) ? "./" + path : path;
+	auto library = athrill_shared_library_open(file.c_str(), error, sizeof(error));
+	if (library == nullptr) {
+		std::fprintf(stderr, "ERROR: %s: %s\n", path.c_str(), error);
+		return nullptr;
+	}
+	void *address = athrill_shared_library_symbol(library, symbol, error, sizeof(error));
+	if (address == nullptr) {
+		std::fprintf(stderr, "ERROR: %s has no %s: it is not such a module of athrill3\n", path.c_str(), symbol);
+	}
+	return address;
+}
+
 bool has_machine_modules(int argc, const char *argv[])
 {
 	for (int i = 1; i < argc; i++) {
 		if (std::strcmp(argv[i], "--cpu") == 0 || std::strcmp(argv[i], "--max-delay-usec") == 0
-			|| std::strcmp(argv[i], "--time") == 0) {
+			|| std::strcmp(argv[i], "--time") == 0 || std::strcmp(argv[i], "--device-bus") == 0
+			|| std::strcmp(argv[i], "--bus-config") == 0 || std::strcmp(argv[i], "--bus") == 0) {
 			return true;
 		}
 	}
@@ -336,24 +375,29 @@ bool has_machine_modules(int argc, const char *argv[])
 
 int run_machine_modules(int argc, const char *argv[])
 {
+	DeviceBusHost bus;
 	SharedTime time;
 	std::deque<TimeClient> clients;
 	Machines machines;
 
-	if (!parse(argc, argv, machines, time)) {
+	if (!parse(argc, argv, machines, time, bus)) {
 		return usage();
 	}
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install the signal handlers\n", stderr);
 		return 1;
 	}
-	if (!load_modules(machines) || !load_time(time, machines.size())) {
+	if (!load_modules(machines) || !load_time(time, machines.size(), bus.is_used())
+		|| !bus.load(machines.size(), time.conductor != nullptr ? time.max_delay_us * 1000U : 0U)) {
 		return 1;
+	}
+	if (bus.is_used() && time.conductor != nullptr) {
+		bus.work_with(*time.module, time.conductor);
 	}
 	for (size_t i = 0; time.conductor != nullptr && i < machines.size(); i++) {
 		clients.push_back({&time, static_cast<uint32_t>(i)});
 	}
-	int status = create(machines, clients);
+	int status = create(machines, clients, bus);
 	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
 		return status;
 	}
