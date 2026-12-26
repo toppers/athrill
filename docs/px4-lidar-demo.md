@@ -175,12 +175,16 @@ of 24.
 How long the 82 s of the flight above take, everything included: both computers, the physics, the sensors and the LiDAR.
 More than 1.0x is faster than real time.
 
-| Physics and sensors | Real time of three flights | Median |
-|---|---|---|
-| Gazebo, with Gazebo's sensors and LiDAR | 100.9, 96.2, 95.5 s | 0.85x |
-| Hakoniwa Drone (MuJoCo), with the sensors of Drone PRO and the LiDAR of Sensor PRO | 60.1, 58.2, 57.9 s | 1.41x |
+| Physics and sensors | LiDAR | Real time of three flights | Median |
+|---|---|---|---|
+| Gazebo, with Gazebo's sensors and LiDAR | with | 100.9, 96.2, 95.5 s | 0.85x |
+| | without | 74.8, 76.6, 75.2 s | 1.09x |
+| Hakoniwa Drone (MuJoCo), with the sensors of Drone PRO and the LiDAR of Sensor PRO | with | 60.1, 58.2, 57.9 s | 1.41x |
+| | without | 57.8, 57.7, 58.7 s | 1.42x |
 
-All six flights reached the eight stops, and no packet of the LiDAR was lost.
+All twelve flights reached the eight stops, and no packet of the LiDAR was lost. The LiDAR adds about 21 s to a flight with
+Gazebo, and nothing beyond the spread of the runs with Hakoniwa Drone. Without the LiDAR, both computers, the world and the
+route are the same.
 
 ## Conditions
 
@@ -191,7 +195,7 @@ All six flights reached the eight stops, and no packet of the LiDAR was lost.
 | Guests | PX4 v1.17.0 (`px4_fmu-v5_default`), Linux 6.12.123 with ROS 2 Jazzy, one core each; JIT on |
 | Physics | a step of 0.5 ms; the ground and seven boxes |
 | LiDAR | 960 directions x 16 rings, 10 scans a second, noise of 3 cm; the rays are cast by one thread of the CPU |
-| Procedure | one flight at a time, the two physics in turn, no other heavy work on the computer |
+| Procedure | one flight at a time, the two physics in turn, no other heavy work on the computer. Two flights without the LiDAR had other work beside them and were repeated |
 
 ## How to read it
 
@@ -200,6 +204,7 @@ All six flights reached the eight stops, and no packet of the LiDAR was lost.
 - Gazebo is stepped inside the process of Athrill. Gazebo's LiDAR on a GPU was not measured.
 - All times are from one computer. They say nothing about another one.
 - The second row uses commercial parts, and a link that is not public yet. The steps above are for Gazebo only.
-- With Gazebo, a world with a LiDAR and obstacles does not always give the same record: one of the three flights differed in
-  the points of its LiDAR ([limits of the Gazebo link](https://github.com/hakoniwalab/athrill-device/blob/main/board/gazebo/README.md)).
-  With Hakoniwa Drone the three were identical.
+- With Gazebo, a world with a LiDAR and obstacles does not always give the same record: one of the three flights with
+  the LiDAR had another record ([limits of the Gazebo link](https://github.com/hakoniwalab/athrill-device/blob/main/board/gazebo/README.md)).
+  The three without it were identical, and so were
+  those with Hakoniwa Drone.
