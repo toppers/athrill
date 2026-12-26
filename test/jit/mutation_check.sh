@@ -19,7 +19,14 @@ assert a in s, a
 open(p, "w").write(s.replace(a, b, 1))
 PY
 	cmake --build "$B" >/dev/null 2>&1
-	if "$B/athrill_jit_test" >/dev/null 2>&1; then
+	PASSED=1
+	for T in "$B"/athrill_jit_test "$B"/athrill_jit_test_reach; do
+		if [ -x "$T" ] && ! "$T" >/dev/null 2>&1; then
+			PASSED=0
+			break
+		fi
+	done
+	if [ $PASSED = 1 ]; then
 		echo "  [MISSED] $1"
 		RESULT=1
 	else
@@ -42,4 +49,13 @@ mutate "look_up without the maximum" '	if (table->maximum != 0U) {' '	if (0) {'
 mutate "look_up compares nothing" '	bind_jump(b, miss, sljit_emit_jump(b->c, SLJIT_NOT_ZERO));' ''
 mutate "look_up takes the tag for the bias" '(sljit_sw)table->entries + (sljit_sw)table->bias);' '(sljit_sw)table->entries + (sljit_sw)table->tag);'
 mutate "near entry is the chain entry" '	if (b->near_entry != NULL) {' '	if (0) {'
+if [ -x "$B/athrill_jit_test_reach" ]; then	# a host with direct links
+	mutate "unlink leaves the branch" '			site_write(next, HOST_NOP);' ''
+	mutate "a changed site stays in the instruction cache" '		sys_icache_invalidate(slot->site, sizeof(insn));' ''
+	mutate "a link that is now too far keeps the old branch" '	site_write(slot, site_branch(slot, entry));' '	if (site_branch(slot, entry) != HOST_NOP) site_write(slot, site_branch(slot, entry));'
+	mutate "the reach is not checked" '	if ((distance >= ATHRILL_JIT_DIRECT_REACH) || (distance < -ATHRILL_JIT_DIRECT_REACH)) {' '	if (0) {'
+	mutate "a branch backwards goes wrong" '((uint32)((uint64)distance >> 2) & HOST_B_OFFSET)' '((uint32)((uint64)distance >> 2) & (HOST_B_OFFSET >> 1))'
+	mutate "code pages stay writable" '	pthread_jit_write_protect_np(1);' ''
+	mutate "never direct" '	return HOST_B | ' '	return HOST_NOP | '
+fi
 exit $RESULT
