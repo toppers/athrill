@@ -41,6 +41,7 @@ A machine without `--cpu` has the CPU of `athrill3` itself. Which `athrill3` sta
 | `--cpu <module>` in a machine's group | any | shared, 1 ms |
 | `--max-delay-usec <usec>` before the first `--machine` | any | shared, with this delay; 0: they do not wait |
 | `--device-bus <module> --bus-config <json>` before the first `--machine` | any | shared, 1 ms |
+| `--physics <module>` before the first `--machine` | any | shared, 1 ms |
 
 - Every machine runs in a thread of its own. One that ends leaves the others running.
 - If one machine cannot be created, none runs.
@@ -69,6 +70,23 @@ athrill3 --device-bus athrill_device_bus.so --bus-config buses.json \
 - `--bus <name>=<other>` in a machine's group gives its devices another bus. So several machines can have the same
   Devicetree. A name that no device of the machine has is an error.
 - Without these options no device is connected to another machine.
+
+## One world for all machines
+
+A vehicle's device usually takes its simulated world on itself, when it needs the next value of a sensor. With
+`--physics` athrill3 does that, for all machines together:
+
+```bash
+athrill3 --physics libhako_sensor_device_gz.dylib --physics-cycle-usec 1000 \
+  --machine ... --machine --cpu athrill-cpu-armv8a.so ...
+```
+
+- The library is one of athrill-device's with a world inside, and the same one that the machine's device uses.
+- At the start of each cycle the world goes on for the whole cycle, with the commands as they are then. So a sensor's
+  value is never late, and a command takes effect at most one cycle late.
+- The cycle is a multiple of `--max-delay-usec`, and as long as that unless it is given. With a cycle that is no longer
+  than a step of the physics no command is late.
+- Every run gives the same result, whatever the cycle is.
 
 # Design
 
@@ -188,6 +206,22 @@ may go on           <--------------------------------
 - With `--max-delay-usec 0` the machines do not wait. Then what is sent arrives at once, and runs differ.
 - The device runtime of a target gets the buses from `athrill_machine_device_bus()`.
 
+## The physics
+
+The conductor's boundary also takes the world on ([athrill_physics.h](../src/inc/athrill_physics.h)), after the buses.
+The world is in a library, as the buses are, but athrill3 only tells it when to go on: vehicles, sensors and commands
+stay between a machine's device and the world, in that library.
+
+```text
+machines            athrill3 and its conductor         world
+                    open() ------------------------->  the devices no longer take it on
+create, start       make the vehicle  -------------->
+                    ready(), work(0) --------------->  the first cycle
+run a cycle         read its sensors, command ------>
+reach its end, wait
+                    all have come: work(boundary) -->  the next cycle, with the commands of now
+```
+
 ## Not there yet
 
 - No device opens a port on a bus yet. A connection between machines goes through the devices that connect separate
@@ -202,7 +236,7 @@ python3 test/machines/run.py --host <athrill3> --stm32 <athrill-cpu-stm32.so> --
   --time-check build-machines/athrill_time_check.so
 ```
 
-The first tests the shared time, the conversion of clocks and athrill3's side of the device bus, without CPUs. The
+The first tests the shared time, the conversion of clocks and athrill3's side of bus and physics, without CPUs. The
 second compares several machines with separate runs, with their clocks together and without, looks whether every
 machine stops exactly at the shared time (at different frequencies, with the JIT, batches and skipped clocks), ends
 and breaks single machines while others run, and checks Ctrl+C and the messages for wrong command lines.

@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "athrill_device_bus.h"
-#include "athrill_time_module.h"
 
 /*
  * athrill3's side of athrill-device-bus, a library that athrill-device builds (inc/athrill_device_bus.h): it loads the
@@ -28,7 +27,8 @@ public:
 	bool rename(size_t machine, const char *words);
 	// Before the machines are made. window_ns is 0 when they do not wait for each other. False: it said why.
 	bool load(size_t machine_num, uint64_t window_ns);
-	void work_with(const AthrillTimeModule &time, AthrillTimeConductor *conductor);
+	// All machines wait at boundary.
+	void work(AthrillSimTime boundary);
 	// For the machines. An open() renames the bus.
 	const AthrillDeviceBusOps *ops() const { return &machine_ops; }
 	AthrillDeviceBus *buses() const { return handle; }
@@ -45,7 +45,6 @@ private:
 
 	static AthrillDeviceBusPort *open(AthrillDeviceBus *bus, uint32_t machine, const char *bus_name, uint64_t address,
 		AthrillDeviceBusKind kind);
-	static void work(void *context, AthrillSimTime boundary);
 
 	static DeviceBusHost *host;	// open() has no context, and the process has its buses once
 	const AthrillDeviceBusModule *module = nullptr;

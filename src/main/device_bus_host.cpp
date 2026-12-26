@@ -52,16 +52,11 @@ bool DeviceBusHost::load(size_t machine_num, uint64_t window_ns)
 	return true;
 }
 
-void DeviceBusHost::work_with(const AthrillTimeModule &time, AthrillTimeConductor *conductor)
+void DeviceBusHost::work(AthrillSimTime boundary)
 {
-	time.set_boundary(conductor, work, this);
-}
-
-void DeviceBusHost::work(void *context, AthrillSimTime boundary)
-{
-	const auto *me = static_cast<const DeviceBusHost *>(context);
-
-	me->module->work(me->handle, boundary);
+	if (handle != nullptr) {
+		module->work(handle, boundary);
+	}
 }
 
 // A machine also opens its ports again when it makes its devices anew, after a reset: then others are running.
