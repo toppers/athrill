@@ -23,16 +23,21 @@ extern "C" {
 
 #define ATHRILL_TIME_MODULE_MAGIC 0x4D495441U
 /* Counts up with every change of this file: host and module must have the same. */
-#define ATHRILL_TIME_MODULE_ABI 2U
+#define ATHRILL_TIME_MODULE_ABI 3U
 #define ATHRILL_TIME_MODULE_SYMBOL "athrill_time_module"
 
 typedef struct AthrillTimeConductor AthrillTimeConductor;
+
+/* Called when all machines have reached boundary, before any may go on, by the thread of the last one. */
+typedef void (*AthrillTimeBoundary)(void *context, AthrillSimTime boundary);
 
 typedef struct {
 	uint32_t magic;
 	uint32_t abi;
 	/* window_ns: how far one machine may be ahead of another (--max-delay-usec). NULL: it said why on stderr. */
 	AthrillTimeConductor *(*create)(uint32_t machine_num, uint64_t window_ns);
+	/* Before the first machine runs; at most one. */
+	void (*set_boundary)(AthrillTimeConductor *conductor, AthrillTimeBoundary work, void *context);
 	/*
 	 * Called by the machine's thread at now, the time it has reached: waits until the machine may go on, and
 	 * returns the time up to which it may run. After stop() it returns at once.

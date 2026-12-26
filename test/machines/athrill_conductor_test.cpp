@@ -92,6 +92,42 @@ void test_windows(uint32_t machine_num, uint64_t window)
 	check("  no machine is ahead by more than a window", near);
 }
 
+// At each boundary the work is done once, in order, while all machines wait there or have ended.
+void test_boundary()
+{
+	struct Work {
+		std::deque<Player> players;
+		uint64_t last = 0;
+		bool in_order = true;
+		bool all_wait = true;
+	} work;
+	AthrillTimeConductor *conductor = module.create(3, 1000);
+	std::vector<std::thread> threads;
+
+	for (const uint64_t end : {2500U, 1000000U, 700300U}) {
+		work.players.emplace_back();
+		work.players.back().end = end;
+	}
+	module.set_boundary(conductor, [](void *context, AthrillSimTime boundary) {
+		auto *me = static_cast<Work *>(context);
+
+		me->in_order = me->in_order && boundary.ns == me->last + 1000U;
+		me->last = boundary.ns;
+		for (const auto &player : me->players) {
+			me->all_wait = me->all_wait && (player.now.load() == boundary.ns || !player.running.load());
+		}
+	}, &work);
+	for (uint32_t i = 0; i < 3U; i++) {
+		threads.emplace_back([&, i] { play(conductor, work.players, i, 20 + i); });
+	}
+	for (auto &thread : threads) {
+		thread.join();
+	}
+	module.destroy(conductor);
+	check("the work at the boundaries is in order, each once", work.in_order && work.last == 999000U);
+	check("all machines wait meanwhile", work.all_wait);
+}
+
 // One that ends early, inside a window, is not waited for.
 void test_leave()
 {
@@ -141,6 +177,7 @@ int main()
 		test_windows(machine_num, 1000000);
 	}
 	test_windows(4, 1000);
+	test_boundary();
 	test_leave();
 	test_stop();
 	std::printf("%d failures\n", failures);

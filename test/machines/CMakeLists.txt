@@ -1,7 +1,7 @@
 # Tests of the shared time of several machines (docs/multi-instance.md). They need no CPU:
 #   cmake -S test/machines -B build-machines && cmake --build build-machines && ctest --test-dir build-machines
 cmake_minimum_required(VERSION 3.16)
-project(athrill_machines_test LANGUAGES CXX)
+project(athrill_machines_test LANGUAGES C CXX)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
@@ -25,3 +25,18 @@ target_compile_features(athrill_time_check PRIVATE cxx_std_17)
 target_compile_options(athrill_time_check PRIVATE -Wall -Wextra)
 target_include_directories(athrill_time_check PRIVATE ../../src/main ../../src/inc)
 target_link_libraries(athrill_time_check PRIVATE Threads::Threads)
+
+# athrill3's side of the device bus, with a small bus for tests. With that of athrill-device:
+#   build-machines/athrill_device_bus_test <athrill_device_bus library>
+add_library(athrill_bus_check MODULE athrill_bus_check.cpp)
+set_target_properties(athrill_bus_check PROPERTIES PREFIX "" SUFFIX ".so")
+add_executable(athrill_device_bus_test athrill_device_bus_test.cpp ../../src/main/machine_modules.cpp
+  ../../src/main/device_bus_host.cpp ../../src/main/athrill_conductor.cpp ../../src/lib/shared_library.c)
+foreach(target athrill_bus_check athrill_device_bus_test)
+  target_compile_features(${target} PRIVATE cxx_std_17)
+  target_compile_options(${target} PRIVATE -Wall -Wextra)
+  target_include_directories(${target} PRIVATE ../../src/main ../../src/inc ../../src/lib)
+  target_link_libraries(${target} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+endforeach()
+add_test(NAME athrill_device_bus_test COMMAND athrill_device_bus_test $<TARGET_FILE:athrill_bus_check>)
+set_tests_properties(athrill_device_bus_test PROPERTIES TIMEOUT 120)
