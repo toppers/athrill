@@ -69,9 +69,9 @@ sequenceDiagram
 
 # Run it, with Gazebo
 
-Checked on macOS (Apple silicon). Everything is in [`examples/px4-lidar`](../examples/px4-lidar).
+Checked on macOS (Apple silicon) and on Ubuntu 24.04 in WSL2 (x86-64). Everything is in [`examples/px4-lidar`](../examples/px4-lidar).
 
-Needed: Xcode's command line tools, CMake 3.22 or later, git, Python 3, libyaml (`brew install libyaml`),
+Needed: a C and C++ compiler (macOS: Xcode's command line tools), CMake 3.22 or later, git, Python 3, libyaml (`brew install libyaml`; Ubuntu: `libyaml-dev`),
 [pixi](https://pixi.sh), and the Hakoniwa core at `/usr/local/hakoniwa`, as for
 [athrill-device's Gazebo guide](https://github.com/hakoniwalab/athrill-device/blob/main/board/gazebo/README.md). pixi brings
 Gazebo itself (about 2 GB). Docker and ROS 2 are not needed: they are inside the Linux image.
@@ -175,6 +175,8 @@ of 24.
 How long the 82 s of the flight above take, everything included: both computers, the physics, the sensors and the LiDAR.
 More than 1.0x is faster than real time.
 
+On a Mac:
+
 | Physics and sensors | LiDAR | Real time of three flights | Median |
 |---|---|---|---|
 | Gazebo, with Gazebo's sensors and LiDAR | with | 100.9, 96.2, 95.5 s | 0.85x |
@@ -186,25 +188,40 @@ All twelve flights reached the eight stops, and no packet of the LiDAR was lost.
 Gazebo, and nothing beyond the spread of the runs with Hakoniwa Drone. Without the LiDAR, both computers, the world and the
 route are the same.
 
+On a Windows notebook, in WSL2:
+
+| Physics and sensors | LiDAR | Real time of three flights | Median |
+|---|---|---|---|
+| Gazebo, with Gazebo's sensors and LiDAR | with | 202, 199, 200 s | 0.41x |
+
+The three flights reached the eight stops without a lost packet, and their records were identical. Only this row was
+measured there. Why it takes twice as long as on the Mac was not examined.
+
 ## Conditions
+
+| | Mac | Windows notebook |
+|---|---|---|
+| Computer | Apple M2 Pro (8 performance and 4 efficiency cores), 32 GB | Intel Core Ultra 7 155H (16 cores, 22 threads), 64 GB, on mains power, power plan "High performance" |
+| System | macOS 27.2.1 | Windows 11 Pro 26H2, WSL 2.4.13 with 22 threads and 31 GiB, kernel 5.15.167.4, Ubuntu 24.04.4 |
+| Compiler, Release builds | Apple clang 21.0.0 | GCC 13.3.0 |
+| Simulators | Gazebo gz-sim 10.5.0, MuJoCo 4.2.0 | Gazebo gz-sim 10.5.0 |
+
+The same on both:
 
 | | |
 |---|---|
-| Computer | Apple M2 Pro (8 performance and 4 efficiency cores), 32 GB |
-| Software | macOS 27.2.1, Apple clang 21.0.0, Release builds; Gazebo gz-sim 10.5.0; MuJoCo 4.2.0 |
 | Guests | PX4 v1.17.0 (`px4_fmu-v5_default`), Linux 6.12.123 with ROS 2 Jazzy, one core each; JIT on |
 | Physics | a step of 0.5 ms; the ground and seven boxes |
 | LiDAR | 960 directions x 16 rings, 10 scans a second, noise of 3 cm; the rays are cast by one thread of the CPU |
-| Procedure | one flight at a time, the two physics in turn, no other heavy work on the computer. Two flights without the LiDAR had other work beside them and were repeated |
+| Procedure | one flight at a time, no other heavy work on the computer. On the Mac the two physics in turn; two flights without the LiDAR had other work beside them and were repeated |
 
 ## How to read it
 
 - It is not a comparison of Gazebo and MuJoCo alone: the vehicle models differ (PX4's `x500` in Gazebo, Hakoniwa's own in
   the other), and so do the sensors. How exact the values are was not compared.
 - Gazebo is stepped inside the process of Athrill. Gazebo's LiDAR on a GPU was not measured.
-- All times are from one computer. They say nothing about another one.
-- The second row uses commercial parts, and a link that is not public yet. The steps above are for Gazebo only.
-- With Gazebo, a world with a LiDAR and obstacles does not always give the same record: one of the three flights with
-  the LiDAR had another record ([limits of the Gazebo link](https://github.com/hakoniwalab/athrill-device/blob/main/board/gazebo/README.md)).
-  The three without it were identical, and so were
-  those with Hakoniwa Drone.
+- One computer of each kind. Compare only the times of the same computer.
+- Hakoniwa Drone's rows use commercial parts, and a link that is not public yet. The steps above are for Gazebo only.
+- With Gazebo, a world with a LiDAR and obstacles does not always give the same record: on the Mac, one of the three
+  flights with the LiDAR had another record ([limits of the Gazebo link](https://github.com/hakoniwalab/athrill-device/blob/main/board/gazebo/README.md)).
+  The three without it were identical, and so were those with Hakoniwa Drone.
