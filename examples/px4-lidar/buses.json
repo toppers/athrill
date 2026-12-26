@@ -1,0 +1,1 @@
+{"buses": [{"name": "telem1", "type": "serial", "cycle_us": 1000, "delay_us": 1000}]}

@@ -1,0 +1,5 @@
+/*
+ * What this example adds to the light Pixhawk 4 of athrill-device (board/gazebo/examples/px4-x500): UART4, PX4's
+ * /dev/ttyS3, is at the other end of the Linux computer's serial line.
+ */
+&{/soc/serial@40004c00} { status = "okay"; athrill,bus = "telem1"; };

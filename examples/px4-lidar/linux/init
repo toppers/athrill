@@ -1,0 +1,12 @@
+#!/bin/sh
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+/bin/busybox --install -s
+mkdir -p /dev/shm; mount -t tmpfs tmpfs /dev/shm
+ifconfig lo 127.0.0.1 up multicast; ifconfig eth0 192.168.1.10 netmask 255.255.255.0 up
+route add -net 224.0.0.0 netmask 240.0.0.0 dev lo	# DDS stays inside this computer
+export HOME=/root PS1='athrill# ' PATH=/demo/bin:/bin:/sbin:/usr/bin:/usr/sbin
+export LD_LIBRARY_PATH=/demo/lib:/opt/ros/jazzy/lib AMENT_PREFIX_PATH=/demo:/opt/ros/jazzy
+cd /root
+exec setsid -c sh

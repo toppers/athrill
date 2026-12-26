@@ -1,0 +1,4 @@
+MicroXRCEAgent serial --dev /dev/ttyAMA1 -b 921600 -v 4 < /dev/null > /tmp/agent.txt 2>&1 &
+timeout -s INT 72 points_node > /tmp/points.txt 2>&1 &
+timeout -s INT 74 px4_tour > /tmp/tour.txt 2>&1; echo node exit $?
+cat /tmp/tour.txt; sleep 3; cat /tmp/points.txt

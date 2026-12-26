@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" font-family="Helvetica, Arial, sans-serif">
+<title>PX4 and Linux with ROS 2 in one process, with a 3D LiDAR in a simulated world</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>
+<rect width="1000" height="700" fill="#fff"/>
+<rect x="20" y="46" width="960" height="640" rx="8" fill="#f9fafb" stroke="#6b7280" stroke-width="2"/>
+<text x="500" y="34" font-size="20" fill="#1f2937" font-weight="bold" text-anchor="middle">One process: athrill3</text>
+<rect x="50" y="62" width="900" height="44" rx="8" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<text x="500" y="90" font-size="16" fill="#a16207" font-weight="bold" text-anchor="middle">Conductor: shared virtual time. No machine is more than 1 ms ahead</text>
+<path d="M225 108L225 130" stroke="#a16207" stroke-width="2.5" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M775 108L775 130" stroke="#a16207" stroke-width="2.5" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<rect x="50" y="134" width="350" height="176" rx="8" fill="#fff7ed" stroke="#c2410c" stroke-width="2"/>
+<text x="225" y="158" font-size="18" fill="#c2410c" font-weight="bold" text-anchor="middle">Flight controller: Pixhawk 4</text>
+<text x="225" y="179" font-size="14" fill="#4b5563" font-weight="normal" text-anchor="middle">STM32F7 (Cortex-M7, 32 bits)</text>
+<rect x="600" y="134" width="350" height="176" rx="8" fill="#fff7ed" stroke="#c2410c" stroke-width="2"/>
+<text x="775" y="158" font-size="18" fill="#c2410c" font-weight="bold" text-anchor="middle">Companion computer: Linux</text>
+<text x="775" y="179" font-size="14" fill="#4b5563" font-weight="normal" text-anchor="middle">Armv8-A (Cortex-A72, 64 bits)</text>
+<rect x="70" y="192" width="310" height="46" rx="8" fill="#fff" stroke="#c2410c" stroke-width="2"/>
+<text x="225" y="221" font-size="15" fill="#1f2937" font-weight="normal" text-anchor="middle">PX4 v1.17.0, unmodified firmware</text>
+<rect x="70" y="250" width="310" height="46" rx="8" fill="#fff" stroke="#c2410c" stroke-width="2"/>
+<text x="225" y="279" font-size="15" fill="#1f2937" font-weight="normal" text-anchor="middle">uXRCE-DDS client</text>
+<rect x="620" y="192" width="310" height="46" rx="8" fill="#fff" stroke="#c2410c" stroke-width="2"/>
+<text x="775" y="212" font-size="15" fill="#1f2937" font-weight="bold" text-anchor="middle">ROS 2 nodes</text>
+<text x="775" y="230" font-size="13" fill="#1f2937" font-weight="normal" text-anchor="middle">fly 8 waypoints; make /points of the LiDAR</text>
+<rect x="620" y="250" width="310" height="46" rx="8" fill="#fff" stroke="#c2410c" stroke-width="2"/>
+<text x="775" y="279" font-size="15" fill="#1f2937" font-weight="normal" text-anchor="middle">Micro XRCE-DDS Agent</text>
+<rect x="425" y="248" width="150" height="50" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="2"/>
+<text x="500" y="269" font-size="15" fill="#1d4ed8" font-weight="bold" text-anchor="middle">device bus</text>
+<text x="500" y="288" font-size="13" fill="#1d4ed8" font-weight="normal" text-anchor="middle">serial, 921600 baud</text>
+<path d="M384 273L421 273" stroke="#1d4ed8" stroke-width="2.5" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M579 273L616 273" stroke="#1d4ed8" stroke-width="2.5" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<rect x="50" y="338" width="350" height="66" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="2"/>
+<text x="225" y="362" font-size="16" fill="#15803d" font-weight="bold" text-anchor="middle">Chips of the board</text>
+<text x="225" y="385" font-size="14" fill="#1f2937" font-weight="normal" text-anchor="middle">IMU, barometer, compass, GPS, motors</text>
+<rect x="600" y="338" width="350" height="66" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="2"/>
+<text x="775" y="362" font-size="16" fill="#15803d" font-weight="bold" text-anchor="middle">3D LiDAR on the network</text>
+<text x="775" y="385" font-size="14" fill="#1f2937" font-weight="normal" text-anchor="middle">16 rings x 960 directions, 10 Hz, UDP</text>
+<path d="M225 314L225 334" stroke="#15803d" stroke-width="2.5" fill="none" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M775 334L775 314" stroke="#15803d" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<rect x="50" y="436" width="900" height="70" rx="8" fill="#faf5ff" stroke="#7e22ce" stroke-width="2"/>
+<text x="500" y="460" font-size="16" fill="#7e22ce" font-weight="bold" text-anchor="middle">Sensor implementations: libraries, chosen by name for each sensor</text>
+<text x="500" y="486" font-size="14" fill="#1f2937" font-weight="normal" text-anchor="middle">IMU, barometer, compass and GPS: from the vehicle's true motion.   LiDAR: from rays in the world</text>
+<path d="M225 432L225 408" stroke="#7e22ce" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<path d="M775 432L775 408" stroke="#7e22ce" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<rect x="50" y="556" width="900" height="114" rx="8" fill="#eef2ff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="500" y="580" font-size="16" fill="#1d4ed8" font-weight="bold" text-anchor="middle">Physics: one of the two, a library too</text>
+<rect x="90" y="594" width="380" height="60" rx="8" fill="#fff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="280" y="619" font-size="17" fill="#1f2937" font-weight="bold" text-anchor="middle">Gazebo</text>
+<text x="280" y="641" font-size="13" fill="#1f2937" font-weight="normal" text-anchor="middle">bullet and its own rays</text>
+<rect x="530" y="594" width="380" height="60" rx="8" fill="#fff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="720" y="619" font-size="17" fill="#1f2937" font-weight="bold" text-anchor="middle">Hakoniwa Drone</text>
+<text x="720" y="641" font-size="13" fill="#1f2937" font-weight="normal" text-anchor="middle">MuJoCo; the LiDAR's library brings the rays</text>
+<path d="M225 552L225 510" stroke="#1d4ed8" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<text x="236" y="536" font-size="13" fill="#1d4ed8" font-weight="normal" text-anchor="start">true motion</text>
+<path d="M775 552L775 510" stroke="#1d4ed8" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<text x="786" y="536" font-size="13" fill="#1d4ed8" font-weight="normal" text-anchor="start">the world, handed over</text>
+<path d="M50 371L34 371L34 613L46 613" stroke="#15803d" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<text x="56" y="536" font-size="13" fill="#15803d" font-weight="normal" text-anchor="start">motor commands</text>
+</svg>

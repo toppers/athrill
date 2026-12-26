@@ -1,0 +1,3 @@
+# What the Linux image is built from, besides athrill-target-armv8a's test/linux (Linux 6.12.123, BusyBox 1.36.1)
+micro-xrce-dds-agent https://github.com/eProsima/Micro-XRCE-DDS-Agent.git 73622810d984349b80bbac0ef55fc0b694d62222
+px4_msgs https://github.com/PX4/px4_msgs.git 86d8239e962f6939e05c3737784f60c02fa884db
