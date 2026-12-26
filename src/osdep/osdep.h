@@ -41,8 +41,7 @@ extern void osdep_elaps_reset(struct DeviceClockType *clock);
 extern void osdep_elaps_start(struct DeviceClockType *clock);
 extern void osdep_elaps_end(struct DeviceClockType *clock);
 extern void osdep_elaps_copy(const struct DeviceClockType *clock, struct CpuEmuElapsType *elaps);
-extern void osdep_sync_skipped_clock(uint64 min_intr_interval, uint32 cpu_freq,
-	uint32 sync_time, uint32 show_skip_time);
+extern void osdep_sync_skipped_clock(uint64 skipc_usec, uint32 sync_time, uint32 show_skip_time);
 extern std_bool osdep_supports_mapped_memory(void);
 extern Std_ReturnType osdep_open_mapped_file(const char *path, OsdepMappedFile *mapped_file);
 extern Std_ReturnType osdep_map_open_file(OsdepMappedFile *mapped_file, uint32 length);

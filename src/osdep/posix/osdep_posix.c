@@ -316,12 +316,10 @@ void osdep_elaps_copy(const struct DeviceClockType *clock, struct CpuEmuElapsTyp
 	elaps->elaps_tv = clock->elaps_tv;
 }
 
-void osdep_sync_skipped_clock(uint64 min_intr_interval, uint32 cpu_freq,
-	uint32 sync_time, uint32 show_skip_time)
+/* Sleep only for the part of the skip beyond the sync time. */
+void osdep_sync_skipped_clock(uint64 skipc_usec, uint32 sync_time, uint32 show_skip_time)
 {
-	uint64 skipc_usec = 0;
 	if (sync_time > 0) {
-		skipc_usec = ((min_intr_interval - 1) / cpu_freq);
 		if (skipc_usec > (uint64)sync_time) {
 			(void)usleep((useconds_t)(skipc_usec - (uint64)sync_time));
 		}

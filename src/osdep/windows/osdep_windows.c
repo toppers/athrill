@@ -154,11 +154,10 @@ void osdep_elaps_copy(const struct DeviceClockType *clock, struct CpuEmuElapsTyp
 	(void)elaps;
 }
 
-void osdep_sync_skipped_clock(uint64 min_intr_interval, uint32 cpu_freq,
-	uint32 sync_time, uint32 show_skip_time)
+/* Windows has no wait or report for skipped clocks. */
+void osdep_sync_skipped_clock(uint64 skipc_usec, uint32 sync_time, uint32 show_skip_time)
 {
-	(void)min_intr_interval;
-	(void)cpu_freq;
+	(void)skipc_usec;
 	(void)sync_time;
 	(void)show_skip_time;
 }

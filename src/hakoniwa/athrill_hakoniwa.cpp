@@ -3,6 +3,8 @@
 #include <iostream>
 #include <thread>
 
+#include "main/machine/cpu_clock.h"
+
 #define JSON_ASSERT(x) ((void)0)
 #include "hakoniwa/pdu/pdu_definition.hpp"
 
@@ -20,7 +22,7 @@ extern "C" {
 enum { HAKO_EVENT_NONE, HAKO_EVENT_START, HAKO_EVENT_STOP, HAKO_EVENT_RESET, HAKO_EVENT_ERROR };
 static const char *asset_name;
 static uint64 world_time_usec;
-static uint64 world_limit_clock; /* world_time_usec * MHz read last */
+static uint64 world_limit_clock; /* the last world time in clocks */
 static uint64 last_notified_usec = (uint64)-1;
 static bool ready;  /* checks passed since the last START */
 static bool running;
@@ -32,12 +34,13 @@ static int (*reset_callback)(void);
 
 extern "C" std_bool athrill_hakoniwa_is_enabled(void) { return TRUE; }
 
+// Setup can fail before the CPU thread sets the frequency.
 static void print_time(void)
 {
 	const uint32 cpu_mhz = cpuemu_get_cpu_frequency();
 	const uint64 clock = cpuemu_get_clock();
 	std::cout << "hakoniwa: athrill_clock=" << clock
-		<< " asset_time_usec=" << (cpu_mhz == 0 ? 0 : clock / cpu_mhz)
+		<< " asset_time_usec=" << (cpu_mhz == 0 ? 0 : CpuClock(cpu_mhz).usec_of(clock))
 		<< " world_time_usec=" << world_time_usec << '\n';
 }
 
@@ -156,12 +159,13 @@ static bool handle_event(void)
  */
 static uint64 next_sleep_clock;
 
-static void pace_real_time(uint64 clock, uint32 cpu_mhz)
+// Sleep only after a full period of simulated time.
+static void pace_real_time(uint64 clock, const CpuClock &cpu_clock)
 {
-	if (real_sleep_msec == 0 || cpu_mhz == 0) {
+	if (real_sleep_msec == 0) {
 		return;
 	}
-	const uint64 period = real_sleep_msec * 1000ULL * (uint64)cpu_mhz;
+	const uint64 period = cpu_clock.first_clock_at_usec(real_sleep_msec * 1000ULL);
 	if (next_sleep_clock == 0) {
 		next_sleep_clock = period;
 	}
@@ -191,7 +195,7 @@ static void cap_skip_interval(uint64 interval, uint64 *min_intr_interval)
  *        if (current_usec + delta_usec > world_time) return false;
  *    Until then the asset may run freely. Athrill applies the same rule
  *    with a step of one clock: the CPU may execute while
- *        clock < world_time_usec * cpu_mhz
+ *        clock < the first clock at the world time
  *    and must never run ahead of the world time. (The old athrill-device
  *    hakotime only stopped clock skip; a program that never halted kept
  *    executing past the world time. That is what this gate fixes.)
@@ -203,7 +207,7 @@ static void cap_skip_interval(uint64 interval, uint64 *min_intr_interval)
  *    are the natural unit here.
  *
  * 3. Report in usec, and only when caught up.
- *    The asset time is reported as clock / cpu_mhz (usec, truncated).
+ *    The asset time is reported in whole microseconds, rounded down.
  *    It is reported only when the CPU reaches the world time read last,
  *    together with running the owned conductor, polling events and
  *    reading the world time again; while it then waits for the world
@@ -224,15 +228,15 @@ static void cap_skip_interval(uint64 interval, uint64 *min_intr_interval)
  *      world-time lead of simulated time later.
  *    - Clock skip (halted CPU) is capped at the world-time limit.
  *    - --real-sleep-msec N sleeps N ms of wall-clock time after every
- *      N ms of simulated time (N * 1000 * cpu_mhz clocks); default none.
+ *      N ms of simulated time; default none.
  */
-extern "C" std_bool athrill_hakoniwa_stage(uint64 clock, uint32 cpu_mhz,
+extern "C" std_bool athrill_hakoniwa_stage(uint64 clock, const CpuClock &cpu_clock,
 	uint64 *min_intr_interval)
 {
 	if (asset_name == NULL || finalized) return TRUE;
 	osdep_handle_terminate_request();
 	if (running) {
-		pace_real_time(clock, cpu_mhz);
+		pace_real_time(clock, cpu_clock);
 	}
 	/*
 	 * The CPU runs freely, clock by clock, while it stays below the world
@@ -255,9 +259,12 @@ extern "C" std_bool athrill_hakoniwa_stage(uint64 clock, uint32 cpu_mhz,
 		 * while waiting, repeating the same time would only take
 		 * shared-memory locks away from the conductor and other assets.
 		 */
-		if (running && cpu_mhz != 0 && clock / cpu_mhz != last_notified_usec) {
-			last_notified_usec = clock / cpu_mhz;
-			hakoniwa_asset_notify_simtime(asset_name, last_notified_usec);
+		if (running) {
+			const uint64 asset_time_usec = cpu_clock.usec_of(clock);
+			if (asset_time_usec != last_notified_usec) {
+				last_notified_usec = asset_time_usec;
+				hakoniwa_asset_notify_simtime(asset_name, last_notified_usec);
+			}
 		}
 		if (owns_conductor) {
 			(void)hakoniwa_master_execute();
@@ -275,7 +282,7 @@ extern "C" std_bool athrill_hakoniwa_stage(uint64 clock, uint32 cpu_mhz,
 		 * around START/STOP/RESET, so they are checked until they pass once
 		 * after START (ready) and again only after the next event.
 		 */
-		if (running && cpu_mhz != 0 && !ready) {
+		if (running && !ready) {
 			if (hakoniwa_asset_is_simulation_mode() != 0
 				&& hakoniwa_asset_is_pdu_created() != 0) {
 				if (hakoniwa_asset_is_pdu_sync_mode(asset_name) != 0) {
@@ -286,11 +293,11 @@ extern "C" std_bool athrill_hakoniwa_stage(uint64 clock, uint32 cpu_mhz,
 				}
 			}
 		}
-		if (running && cpu_mhz != 0 && ready) {
+		if (running && ready) {
 			{
 				/* The only way to learn that the world time advanced. */
 				world_time_usec = hakoniwa_asset_get_worldtime();
-				const uint64 limit = world_time_usec * (uint64)cpu_mhz;
+				const uint64 limit = cpu_clock.first_clock_at_usec(world_time_usec);
 				if (clock < limit) {
 					world_limit_clock = limit;
 					cap_skip_interval(limit - clock, min_intr_interval);

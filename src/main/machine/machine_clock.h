@@ -27,14 +27,14 @@ public:
 #endif
 	void reset_cores() { scheduler = {}; }
 	void start_timing() { real_time_start = std::chrono::steady_clock::now(); }
-	void pace_real_time(uint64 clock, uint32 cpu_freq);
-	void report_progress(uint64 clock, uint32 cpu_freq);
+	void pace_real_time(uint64 clock, const CpuClock &cpu_clock);
+	void report_progress(uint64 clock, const CpuClock &cpu_clock);
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	// Several machines may share a time: returns the time up to which this one may run (athrill_time_module.h).
 	using TimeGate = AthrillSimTime (*)(void *context, AthrillSimTime now);
 	void set_time_gate(TimeGate gate, void *context) { time_gate = gate; time_gate_context = context; }
 	bool has_time_gate() const { return time_gate != nullptr; }
-	void wait_for_shared_time(uint32 cpu_freq);
+	void wait_for_shared_time(const CpuClock &cpu_clock);
 	void limit_to_shared_time();
 #endif
 	uint64 get_end_clock() const { return end_clock; }
