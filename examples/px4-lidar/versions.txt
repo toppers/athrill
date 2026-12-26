@@ -1,0 +1,11 @@
+# The versions of docs/px4-lidar-demo.md: name, URL, commit. athrill is the checkout this file is in.
+athrill-device https://github.com/hakoniwalab/athrill-device.git a34c37875a81ed2beee72cd72261a37aef8826ad
+athrill-target-stm32 https://github.com/hakoniwalab/athrill-target-stm32.git c2cb88ba3fba90f7253ab2584c46be3b71303188
+athrill-target-armv8a https://github.com/hakoniwalab/athrill-target-armv8a.git c95b44c582b940d2d9b94b23f70ba092126033d2
+athrill-arm-common https://github.com/hakoniwalab/athrill-arm-common.git 1225e7d270e16dab9670965c62f49321e17a3b3e
+sljit https://github.com/zherczeg/sljit.git 23d64b71b8f5fa51d774a01459770f7e1b68d371
+hakoniwa-sensor-adapter https://github.com/hakoniwalab/hakoniwa-sensor-adapter.git f91c1bc2e33c0e8328654413ab89adcc214e49b7
+hakoniwa-sensor-adapter-gazebo https://github.com/hakoniwalab/hakoniwa-sensor-adapter-gazebo.git 5bfb4a5b5997b93ade674c01eda0c1407f00754a
+hakoniwa-sensor-adapter-airsim https://github.com/hakoniwalab/hakoniwa-sensor-adapter-airsim.git 5b80d7a70706b7b495bbb2f431d4a883a5e33fce
+hakoniwa-pdu-registry https://github.com/hakoniwalab/hakoniwa-pdu-registry.git 428115be5f88d216885d689d086926e7fbe1ec96
+PX4-gazebo-models https://github.com/PX4/PX4-gazebo-models.git b6127f4ec20de867e215fb5f78ae88b80f371909

@@ -1,0 +1,57 @@
+{
+ "type": "imu",
+ "sdf_version": "1.11",
+ "sensor": {
+  "@name": "imu",
+  "@type": "imu",
+  "update_rate": 2000,
+  "imu": {
+   "angular_velocity": {
+    "x": {
+     "noise": {
+      "@type": "gaussian",
+      "mean": 0,
+      "stddev": 0.0020973
+     }
+    },
+    "y": {
+     "noise": {
+      "@type": "gaussian",
+      "mean": 0,
+      "stddev": 0.0020973
+     }
+    },
+    "z": {
+     "noise": {
+      "@type": "gaussian",
+      "mean": 0,
+      "stddev": 0.0020973
+     }
+    }
+   },
+   "linear_acceleration": {
+    "x": {
+     "noise": {
+      "@type": "gaussian",
+      "mean": 0,
+      "stddev": 0.02170796
+     }
+    },
+    "y": {
+     "noise": {
+      "@type": "gaussian",
+      "mean": 0,
+      "stddev": 0.02170796
+     }
+    },
+    "z": {
+     "noise": {
+      "@type": "gaussian",
+      "mean": 0,
+      "stddev": 0.02170796
+     }
+    }
+   }
+  }
+ }
+}

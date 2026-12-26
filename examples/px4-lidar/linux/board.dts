@@ -1,0 +1,65 @@
+/dts-v1/;
+/*
+ * The Linux computer: QEMU's `virt` with one Cortex-A72, 1 GiB of memory, two UARTs and a network card with a LiDAR.
+ * Linux and Athrill read the same file. build-image.sh writes the end of the root file system into it.
+ */
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+	compatible = "linux,dummy-virt";
+	model = "Athrill, as QEMU's virt";
+	interrupt-parent = <&gic>;
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a72"; reg = <0>; };
+	};
+	gic: interrupt-controller@8000000 {
+		compatible = "arm,gic-400";
+		#interrupt-cells = <3>;
+		interrupt-controller;
+		reg = <0 0x8000000 0 0x1000 0 0x8010000 0 0x2000>;
+	};
+	memory@40000000 { device_type = "memory"; reg = <0 0x40000000 0 0x40000000>; };
+	chosen {
+		bootargs = "console=ttyAMA0 earlycon=pl011,0x09000000 rdinit=/init initramfs_async=0";
+		stdout-path = "/pl011@9000000";
+		linux,initrd-start = <0 0x48000000>;
+		linux,initrd-end = <0 0x48000000>;
+	};
+	clock: clock { compatible = "fixed-clock"; #clock-cells = <0>; clock-frequency = <24000000>; };
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <1 13 0xf08 1 14 0xf08 1 11 0xf08 1 10 0xf08>;
+	};
+	/* the console */
+	pl011@9000000 {
+		compatible = "arm,pl011", "arm,primecell";
+		reg = <0 0x9000000 0 0x1000>;
+		interrupts = <0 1 4>;
+		clocks = <&clock &clock>;
+		clock-names = "uartclk", "apb_pclk";
+		arm,primecell-periphid = <0x141011>;
+	};
+	/* the serial line to PX4: buses.json has the bus */
+	pl011@9010000 {
+		compatible = "arm,pl011", "arm,primecell";
+		reg = <0 0x9010000 0 0x1000>;
+		interrupts = <0 2 4>;
+		clocks = <&clock &clock>;
+		clock-names = "uartclk", "apb_pclk";
+		arm,primecell-periphid = <0x141011>;
+		athrill,bus = "telem1";
+	};
+	/* a sensor of the world, by its name in sensors.json */
+	lidar: lidar { compatible = "hakoniwa,sensor-instance"; };
+	/* a network card (virtio) with the LiDAR at the other end of its cable: lidar_net.cpp */
+	ethernet@a000000 {
+		compatible = "hakoniwa,lidar-net", "virtio,mmio";
+		reg = <0 0xa000000 0 0x200>;
+		interrupts = <0 16 4>;
+		local-mac-address = [02 00 00 00 00 02];
+		value-source = <&lidar>;
+	};
+};

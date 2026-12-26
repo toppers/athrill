@@ -30,6 +30,10 @@ faster on the RISC-V target (RTF 4.5). The targets' READMEs have the measurement
 Machines with different CPUs, 32-bit and 64-bit, run side by side in one process with
 [`athrill3 --machine`](docs/multi-instance.md).
 
+**Demo: [PX4 and a Linux computer with a 3D LiDAR](docs/px4-lidar-demo.md).** Unmodified PX4 firmware on one virtual
+computer, ROS 2 on Linux on another, and a drone in a simulated world with a LiDAR, all in one process: how to run it with
+Gazebo, how it is built, and how fast it is.
+
 Command-line options, memory maps, and core device parameters are described in the
 [configuration reference](docs/configuration.md).
 

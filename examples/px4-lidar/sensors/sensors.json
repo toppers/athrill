@@ -1,0 +1,42 @@
+{
+ "sensors": [
+  {
+   "name": "bmi055",
+   "type": "imu",
+   "implementation": "gazebo",
+   "config": "imu-bmi055.json"
+  },
+  {
+   "name": "barometer",
+   "type": "baro",
+   "implementation": "gazebo",
+   "config": "baro.json"
+  },
+  {
+   "name": "magnetometer",
+   "type": "mag",
+   "implementation": "gazebo",
+   "config": "mag.json"
+  },
+  {
+   "name": "gps1",
+   "type": "gps",
+   "implementation": "gazebo",
+   "config": "gps.json"
+  },
+  {
+   "name": "lidar",
+   "type": "lidar",
+   "implementation": "gazebo",
+   "config": "lidar.json",
+   "body": "link",
+   "mount": {
+    "positionM": [
+     0,
+     0,
+     -0.055
+    ]
+   }
+  }
+ ]
+}
