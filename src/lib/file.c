@@ -120,6 +120,10 @@ uint32 file_getline(FileType *file, char *line, int size)
 	}
 	return n;
 }
+std_bool file_is_end(FileType *file)
+{
+	return ((feof(file->fp) != 0) || (ferror(file->fp) != 0)) ? TRUE : FALSE;
+}
 uint32 file_readline(FileType *file, char *line, int size, int lineno)
 {
 	int count = 0;
