@@ -21,6 +21,7 @@
 #include "athrill_time_module.h"
 #include "athrill_version.h"
 #include "device_bus_host.h"
+#include "physics_host.h"
 extern "C" {
 #include "shared_library.h"
 }
@@ -70,6 +71,14 @@ struct SharedTime {
 	}
 };
 
+// What is shared by the machines and works while all of them wait at a boundary.
+struct Shared {
+	DeviceBusHost bus;
+	PhysicsHost physics;
+
+	bool is_used() const { return bus.is_used() || physics.is_used(); }
+};
+
 // One machine as a client of the shared time.
 struct TimeClient {
 	const SharedTime *time;
@@ -79,7 +88,7 @@ struct TimeClient {
 int usage()
 {
 	std::fputs("Usage: athrill3 [--max-delay-usec <usec>] [--time <module>] "
-		"[--device-bus <module> --bus-config <json>] "
+		"[--device-bus <module> --bus-config <json>] [--physics <module> [--physics-cycle-usec <usec>]] "
 		"--machine [--cpu <module>] [--bus <name>=<other> ...] <options> <load_file> "
 		"[--machine [--cpu <module>] <options> <load_file> ...]\n"
 		"  --cpu <module>  another CPU: a library that its target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
@@ -87,6 +96,8 @@ int usage()
 		"  --time <module> a library that keeps the clocks together in place of athrill3 (inc/athrill_time_module.h)\n"
 		"  --device-bus <module>  athrill-device-bus: a library of athrill-device that connects the machines' devices\n"
 		"  --bus-config <json>  defines its buses\n"
+		"  --physics <module>  athrill3 takes the physics on, not the vehicle's device: a library of athrill-device\n"
+		"  --physics-cycle-usec <usec>  so far at a time, a multiple of --max-delay-usec (as long as that)\n"
 		"  --bus <name>=<other>  the devices of this machine that ask for bus name get other\n"
 		"  <options>       as after athrill3 --machine; --console tcp is not available with these options\n", stderr);
 	return 1;
@@ -112,8 +123,10 @@ bool install_signals()
 }
 
 // The words of each --machine; --cpu <module> and --bus <name>=<other> are for the host, the others are for the module.
-bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, DeviceBusHost &bus)
+bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, Shared &shared)
 {
+	DeviceBusHost &bus = shared.bus;
+	PhysicsHost &physics = shared.physics;
 	bool renamed = false;
 
 	for (int i = 1; i < argc; i++) {
@@ -131,6 +144,19 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, D
 		}
 		if (machines.empty() && std::strcmp(argv[i], "--bus-config") == 0 && i + 1 < argc) {
 			bus.config = argv[++i];
+			continue;
+		}
+		if (machines.empty() && std::strcmp(argv[i], "--physics") == 0 && i + 1 < argc) {
+			physics.path = argv[++i];
+			continue;
+		}
+		if (machines.empty() && std::strcmp(argv[i], "--physics-cycle-usec") == 0 && i + 1 < argc) {
+			char *end;
+			physics.cycle_us = std::strtoull(argv[++i], &end, 10);
+			if (end == argv[i] || *end != '\0' || physics.cycle_us == 0 || physics.cycle_us > 1000000) {
+				std::fputs("ERROR: --physics-cycle-usec: 1 to 1000000 usec\n", stderr);
+				return false;
+			}
 			continue;
 		}
 		if (machines.empty() && std::strcmp(argv[i], "--max-delay-usec") == 0 && i + 1 < argc) {
@@ -172,6 +198,10 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, D
 	}
 	if (renamed && !bus.is_used()) {
 		std::fputs("ERROR: --bus needs --device-bus\n", stderr);
+		return false;
+	}
+	if (physics.cycle_us != 0U && !physics.is_used()) {
+		std::fputs("ERROR: --physics-cycle-usec needs --physics\n", stderr);
 		return false;
 	}
 	return !machines.empty();
@@ -241,9 +271,19 @@ AthrillSimTime advance(void *context, AthrillSimTime now)
 	return client->time->module->advance(client->time->conductor, client->machine, now);
 }
 
-// All machines are ready before the first one runs. Returns an exit status.
-int create(Machines &machines, std::deque<TimeClient> &clients, DeviceBusHost &bus)
+// The buses first: a command that comes over one is then as old as any other.
+void work(void *context, AthrillSimTime boundary)
 {
+	auto *shared = static_cast<Shared *>(context);
+
+	shared->bus.work(boundary);
+	shared->physics.work(boundary);
+}
+
+// All machines are ready before the first one runs. Returns an exit status.
+int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
+{
+	DeviceBusHost &bus = shared.bus;
 	bool keyboard_claimed = false;
 
 	for (size_t i = 0; i < machines.size() && !interrupted.load(std::memory_order_relaxed); i++) {
@@ -284,7 +324,7 @@ int create(Machines &machines, std::deque<TimeClient> &clients, DeviceBusHost &b
 			return status;
 		}
 	}
-	return interrupted.load(std::memory_order_relaxed) || bus.ready() ? 0 : 1;
+	return interrupted.load(std::memory_order_relaxed) || (bus.ready() && shared.physics.ready()) ? 0 : 1;
 }
 
 void stop(Machines &machines, const SharedTime &time)
@@ -366,6 +406,7 @@ bool has_machine_modules(int argc, const char *argv[])
 	for (int i = 1; i < argc; i++) {
 		if (std::strcmp(argv[i], "--cpu") == 0 || std::strcmp(argv[i], "--max-delay-usec") == 0
 			|| std::strcmp(argv[i], "--time") == 0 || std::strcmp(argv[i], "--device-bus") == 0
+			|| std::strcmp(argv[i], "--physics") == 0 || std::strcmp(argv[i], "--physics-cycle-usec") == 0
 			|| std::strcmp(argv[i], "--bus-config") == 0 || std::strcmp(argv[i], "--bus") == 0) {
 			return true;
 		}
@@ -375,29 +416,32 @@ bool has_machine_modules(int argc, const char *argv[])
 
 int run_machine_modules(int argc, const char *argv[])
 {
-	DeviceBusHost bus;
+	Shared shared;
 	SharedTime time;
 	std::deque<TimeClient> clients;
 	Machines machines;
 
-	if (!parse(argc, argv, machines, time, bus)) {
+	if (!parse(argc, argv, machines, time, shared)) {
 		return usage();
 	}
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install the signal handlers\n", stderr);
 		return 1;
 	}
-	if (!load_modules(machines) || !load_time(time, machines.size(), bus.is_used())
-		|| !bus.load(machines.size(), time.conductor != nullptr ? time.max_delay_us * 1000U : 0U)) {
+	if (!load_modules(machines) || !load_time(time, machines.size(), shared.is_used())) {
 		return 1;
 	}
-	if (bus.is_used() && time.conductor != nullptr) {
-		bus.work_with(*time.module, time.conductor);
+	const uint64_t window_ns = (time.conductor != nullptr) ? time.max_delay_us * 1000U : 0U;
+	if (!shared.bus.load(machines.size(), window_ns) || !shared.physics.load(window_ns)) {
+		return 1;
+	}
+	if (shared.is_used() && time.conductor != nullptr) {
+		time.module->set_boundary(time.conductor, work, &shared);
 	}
 	for (size_t i = 0; time.conductor != nullptr && i < machines.size(); i++) {
 		clients.push_back({&time, static_cast<uint32_t>(i)});
 	}
-	int status = create(machines, clients, bus);
+	int status = create(machines, clients, shared);
 	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
 		return status;
 	}

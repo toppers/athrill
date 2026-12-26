@@ -31,7 +31,8 @@ target_link_libraries(athrill_time_check PRIVATE Threads::Threads)
 add_library(athrill_bus_check MODULE athrill_bus_check.cpp)
 set_target_properties(athrill_bus_check PROPERTIES PREFIX "" SUFFIX ".so")
 add_executable(athrill_device_bus_test athrill_device_bus_test.cpp ../../src/main/machine_modules.cpp
-  ../../src/main/device_bus_host.cpp ../../src/main/athrill_conductor.cpp ../../src/lib/shared_library.c)
+  ../../src/main/device_bus_host.cpp ../../src/main/physics_host.cpp ../../src/main/athrill_conductor.cpp
+  ../../src/lib/shared_library.c)
 foreach(target athrill_bus_check athrill_device_bus_test)
   target_compile_features(${target} PRIVATE cxx_std_17)
   target_compile_options(${target} PRIVATE -Wall -Wextra)
@@ -40,3 +41,19 @@ foreach(target athrill_bus_check athrill_device_bus_test)
 endforeach()
 add_test(NAME athrill_device_bus_test COMMAND athrill_device_bus_test $<TARGET_FILE:athrill_bus_check>)
 set_tests_properties(athrill_device_bus_test PROPERTIES TIMEOUT 120)
+
+# athrill3's side of the physics, with a small world for tests
+add_library(athrill_physics_check MODULE athrill_physics_check.cpp)
+set_target_properties(athrill_physics_check PROPERTIES PREFIX "" SUFFIX ".so")
+add_executable(athrill_physics_test athrill_physics_test.cpp ../../src/main/machine_modules.cpp
+  ../../src/main/device_bus_host.cpp ../../src/main/physics_host.cpp ../../src/main/athrill_conductor.cpp
+  ../../src/lib/shared_library.c)
+foreach(target athrill_physics_check athrill_physics_test)
+  target_compile_features(${target} PRIVATE cxx_std_17)
+  target_compile_options(${target} PRIVATE -Wall -Wextra)
+  target_include_directories(${target} PRIVATE ../../src/main ../../src/inc ../../src/lib)
+  target_link_libraries(${target} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+endforeach()
+add_test(NAME athrill_physics_test
+  COMMAND athrill_physics_test $<TARGET_FILE:athrill_physics_check> $<TARGET_FILE:athrill_bus_check>)
+set_tests_properties(athrill_physics_test PROPERTIES TIMEOUT 60)
