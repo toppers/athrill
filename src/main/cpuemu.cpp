@@ -1012,7 +1012,7 @@ Std_ReturnType MachineConfig::load_devcfg(const char *path)
 		err = STD_E_INVALID;
 
 		len = file_getline(&device_config_file, device_config_buffer, 4096);
-		if (len <= 0) {
+		if ((len == 0) && file_is_end(&device_config_file)) {
 			break;
 		}
 
@@ -1020,6 +1020,9 @@ Std_ReturnType MachineConfig::load_devcfg(const char *path)
 		if (err != STD_E_OK) {
 			std::cout << "ERROR: can not parse data on " << path << "...\n";
 			goto errdone;
+		}
+		if (device_config_tokens.num == 0) {	/* an empty line */
+			continue;
 		}
 		if ((device_config_tokens.num != 2)
 			&& !((device_config_tokens.num == 3)
@@ -1096,7 +1099,7 @@ Std_ReturnType MachineConfig::load_memmap(const char *path, MemoryAddressMapType
 		err = STD_E_INVALID;
 
 		len = file_getline(&memory_config_file, memory_config_buffer, 4096);
-		if (len <= 0) {
+		if ((len == 0) && file_is_end(&memory_config_file)) {
 			break;
 		}
 
@@ -1104,6 +1107,9 @@ Std_ReturnType MachineConfig::load_memmap(const char *path, MemoryAddressMapType
 		if (err != STD_E_OK) {
 			std::cout << "ERROR: can not parse data on " << path << "...\n";
 			goto errdone;
+		}
+		if (memory_config_tokens.num == 0) {	/* an empty line */
+			continue;
 		}
 		/*
 		 * <memtype>, <startaddr>, <size> [, [opt]+ ]

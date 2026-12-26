@@ -71,7 +71,7 @@ target's width (`AthrillAddrType`): 64 bits on a 64-bit target.
 
 ## Memory configuration (`-m`)
 
-Each non-empty line is comma- or whitespace-separated. A blank line ends the file, so keep all entries contiguous.
+Each line is comma- or whitespace-separated. Blank lines are skipped.
 Addresses must be hexadecimal tokens and sizes are decimal KiB. The syntax is:
 
 ```text
@@ -118,7 +118,7 @@ The ordinary syntax is one key and one value per line:
 `DEVICE_CONFIG_HOST_FUNCTION` is the one three-token form. Decimal integers, lowercase `0x` hexadecimal integers,
 and strings are distinct token types: a key read with `cpuemu_get_devcfg_value` needs decimal, and a key read with
 `cpuemu_get_devcfg_value_hex` needs hexadecimal. Strings cannot contain whitespace, commas, or colons. There are no
-comments, and the first blank line ends the file. At most 128 entries are stored. Repeated keys are preserved; the
+comments. Blank lines are skipped. At most 128 entries are stored. Repeated keys are preserved; the
 ordinary getters return the first compatible entry.
 
 ### Execution and timing

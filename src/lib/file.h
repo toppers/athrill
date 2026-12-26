@@ -24,6 +24,7 @@ extern std_bool file_ropen(FileType *file);
 extern std_bool file_wopen(FileType *file);
 extern std_bool file_ropen_filepath(const char *dir, const char *filename, FileType *file);
 extern uint32 file_getline(FileType *file, char *line, int size);
+extern std_bool file_is_end(FileType *file);	/* file_getline() returns 0 for an empty line, too */
 extern uint32 file_readline(FileType *file, char *line, int size, int lineno);
 
 extern void file_putline(FileType *file, char *line, int size);
