@@ -166,15 +166,18 @@ set(ATHRILL_MAIN_SOURCES
 if(ATHRILL_ENABLE_PARALLEL_CORES)
     list(APPEND ATHRILL_MAIN_SOURCES "${ATHRILL_SRC_DIR}/main/athrill_core_parallel.c")
 endif()
-if(ATHRILL_ENABLE_MULTI_INSTANCE AND ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE AND NOT WIN32)
-    list(APPEND ATHRILL_MAIN_SOURCES
-        "${ATHRILL_SRC_DIR}/main/console_endpoint.cpp"
-        "${ATHRILL_SRC_DIR}/main/console_server.cpp"
-        "${ATHRILL_SRC_DIR}/main/machine_modules.cpp"
-        "${ATHRILL_SRC_DIR}/main/athrill_conductor.cpp"
-        "${ATHRILL_SRC_DIR}/main/device_bus_host.cpp"
-        "${ATHRILL_SRC_DIR}/main/physics_host.cpp"
-        "${ATHRILL_SRC_DIR}/main/athrill_cpu_module.cpp")
+if(ATHRILL_ENABLE_MULTI_INSTANCE AND ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
+	if(NOT WIN32)
+		list(APPEND ATHRILL_MAIN_SOURCES
+			"${ATHRILL_SRC_DIR}/main/console_endpoint.cpp"
+			"${ATHRILL_SRC_DIR}/main/console_server.cpp")
+	endif()
+	list(APPEND ATHRILL_MAIN_SOURCES
+		"${ATHRILL_SRC_DIR}/main/machine_modules.cpp"
+		"${ATHRILL_SRC_DIR}/main/athrill_conductor.cpp"
+		"${ATHRILL_SRC_DIR}/main/device_bus_host.cpp"
+		"${ATHRILL_SRC_DIR}/main/physics_host.cpp"
+		"${ATHRILL_SRC_DIR}/main/athrill_cpu_module.cpp")
 endif()
 if(NOT ATHRILL_TARGET_HAS_CONSOLE_INPUT)
     list(APPEND ATHRILL_MAIN_SOURCES

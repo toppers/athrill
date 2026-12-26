@@ -1,6 +1,6 @@
 /*
- * athrill3 --machine with machines of other CPUs, and with a time that all machines share. A machine is run through the
- * interface of a CPU module (inc/athrill_cpu_module.h) only: athrill3's own CPU has the same one, without a library.
+ * athrill3 --machine runs each machine through the interface of a CPU module (inc/athrill_cpu_module.h).
+ * athrill3's own CPU has the same interface, without a library.
  */
 #include "machine_modules.h"
 
@@ -14,6 +14,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "athrill_conductor.h"
@@ -22,8 +23,14 @@
 #include "athrill_version.h"
 #include "device_bus_host.h"
 #include "physics_host.h"
+#ifndef _WIN32
+#include "console_server.h"
+#endif
 extern "C" {
 #include "shared_library.h"
+#ifdef _WIN32
+#include "winsock_wrapper/winsock_wrapper.h"
+#endif
 }
 
 // athrill3's own CPU (athrill_cpu_module.cpp)
@@ -56,7 +63,7 @@ using Machines = std::deque<Machine>;
 // What keeps the machines' clocks together: the conductor, or the library of --time <module>.
 struct SharedTime {
 	std::string path;
-	uint64_t max_delay_us = 1000;	// 0: each machine runs freely
+	uint64_t max_delay_us = 0;	// 0: each machine runs freely
 	const AthrillTimeModule *module = nullptr;
 	AthrillTimeConductor *conductor = nullptr;
 
@@ -71,10 +78,15 @@ struct SharedTime {
 	}
 };
 
-// What is shared by the machines and works while all of them wait at a boundary.
+// What is shared by the machines.
 struct Shared {
 	DeviceBusHost bus;
 	PhysicsHost physics;
+	bool module_options = false;
+	unsigned console_port = 0;
+#ifndef _WIN32
+	std::vector<MachineConsole> consoles;
+#endif
 
 	bool is_used() const { return bus.is_used() || physics.is_used(); }
 };
@@ -88,18 +100,25 @@ struct TimeClient {
 int usage()
 {
 	std::fputs("Usage: athrill3 [--max-delay-usec <usec>] [--time <module>] "
+#ifndef _WIN32
+		"[--console-port <port>] "
+#endif
 		"[--device-bus <module> --bus-config <json>] [--physics <module> [--physics-cycle-usec <usec>]] "
 		"--machine [--cpu <module>] [--bus <name>=<other> ...] <options> <load_file> "
 		"[--machine [--cpu <module>] <options> <load_file> ...]\n"
 		"  --cpu <module>  another CPU: a library that its target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
-		"  --max-delay-usec <usec>  how far one machine may be behind another (1000); 0: they do not wait for each other\n"
+		"  --max-delay-usec <usec>  how far one machine may be behind another (1000 with these options)\n"
+		"                          0: they do not wait for each other\n"
 		"  --time <module> a library that keeps the clocks together in place of athrill3 (inc/athrill_time_module.h)\n"
 		"  --device-bus <module>  athrill-device-bus: a library of athrill-device that connects the machines' devices\n"
 		"  --bus-config <json>  defines its buses\n"
 		"  --physics <module>  athrill3 takes the physics on, not the vehicle's device: a library of athrill-device\n"
 		"  --physics-cycle-usec <usec>  so far at a time, a multiple of --max-delay-usec (as long as that)\n"
 		"  --bus <name>=<other>  the devices of this machine that ask for bus name get other\n"
-		"  <options>       as after athrill3 --machine; --console tcp is not available with these options\n", stderr);
+#ifndef _WIN32
+		"  --console-port <port>  reach every console over TCP, required for --console tcp\n"
+#endif
+		"  <options>       as after athrill3 --machine\n", stderr);
 	return 1;
 }
 
@@ -113,6 +132,10 @@ void stop_signal(int)
 
 bool install_signals()
 {
+#ifdef _WIN32
+	return std::signal(SIGINT, stop_signal) != SIG_ERR
+		&& std::signal(SIGTERM, stop_signal) != SIG_ERR;
+#else
 	struct sigaction action{};
 
 	action.sa_handler = stop_signal;
@@ -120,6 +143,55 @@ bool install_signals()
 	return sigaction(SIGINT, &action, nullptr) == 0
 		&& sigaction(SIGTERM, &action, nullptr) == 0
 		&& std::signal(SIGPIPE, SIG_IGN) != SIG_ERR;
+#endif
+}
+
+// These options turn on the shared time by default and show the CPU of each machine.
+bool has_module_options(int argc, const char *argv[])
+{
+	for (int i = 1; i < argc; i++) {
+		if (std::strcmp(argv[i], "--cpu") == 0 || std::strcmp(argv[i], "--max-delay-usec") == 0
+			|| std::strcmp(argv[i], "--time") == 0 || std::strcmp(argv[i], "--device-bus") == 0
+			|| std::strcmp(argv[i], "--physics") == 0 || std::strcmp(argv[i], "--physics-cycle-usec") == 0
+			|| std::strcmp(argv[i], "--bus-config") == 0 || std::strcmp(argv[i], "--bus") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Both --console-port <port> and --console-port=<port> are allowed.
+bool parse_console_port(int argc, const char *argv[], int &i, unsigned &port)
+{
+#ifdef _WIN32
+	(void)argc;
+	(void)argv;
+	(void)i;
+	(void)port;
+	std::fputs("ERROR: --console-port requires POSIX\n", stderr);
+	return false;
+#else
+	if (port != 0) {
+		std::fputs("ERROR: --console-port may be specified only once\n", stderr);
+		return false;
+	}
+	const char *value = argv[i] + 14;
+	if (*value == '=') {
+		value++;
+	}
+	else {
+		value = i + 1 < argc ? argv[++i] : "";
+	}
+	while (*value >= '0' && *value <= '9' && port <= 65535) {
+		port = port * 10 + static_cast<unsigned>(*value - '0');
+		value++;
+	}
+	if (*value != '\0' || port == 0 || port > 65535) {
+		std::fputs("ERROR: --console-port must be in the range 1-65535\n", stderr);
+		return false;
+	}
+	return true;
+#endif
 }
 
 // The words of each --machine; --cpu <module> and --bus <name>=<other> are for the host, the others are for the module.
@@ -132,6 +204,16 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, S
 	for (int i = 1; i < argc; i++) {
 		if (std::strcmp(argv[i], "--machine") == 0) {
 			machines.emplace_back();
+			continue;
+		}
+		if (std::strcmp(argv[i], "--console-port") == 0 || std::strncmp(argv[i], "--console-port=", 15) == 0) {
+			if (!machines.empty()) {
+				std::fputs("ERROR: --console-port must precede the first --machine\n", stderr);
+				return false;
+			}
+			if (!parse_console_port(argc, argv, i, shared.console_port)) {
+				return false;
+			}
 			continue;
 		}
 		if (machines.empty() && std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
@@ -169,7 +251,7 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, S
 			continue;
 		}
 		if (machines.empty()) {
-			std::fprintf(stderr, "ERROR: %s: options must follow --machine\n", argv[i]);
+			std::fprintf(stderr, "ERROR: %s: machine options must follow --machine\n", argv[i]);
 			return false;
 		}
 		Machine &machine = machines.back();
@@ -204,6 +286,9 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, S
 		std::fputs("ERROR: --physics-cycle-usec needs --physics\n", stderr);
 		return false;
 	}
+	if (machines.empty() && shared.console_port != 0) {
+		std::fputs("ERROR: --console-port requires --machine\n", stderr);
+	}
 	return !machines.empty();
 }
 
@@ -218,7 +303,8 @@ bool load_time(SharedTime &time, size_t machine_num, bool is_needed)
 		time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.max_delay_us * 1000U);
 		return true;
 	}
-	auto function = reinterpret_cast<AthrillTimeModuleFunction>(load_module_symbol(time.path, ATHRILL_TIME_MODULE_SYMBOL));
+	auto function = reinterpret_cast<AthrillTimeModuleFunction>(
+		load_module_symbol(time.path, ATHRILL_TIME_MODULE_SYMBOL));
 	if (function == nullptr) {
 		return false;
 	}
@@ -280,40 +366,66 @@ void work(void *context, AthrillSimTime boundary)
 	shared->physics.work(boundary);
 }
 
-// All machines are ready before the first one runs. Returns an exit status.
+// All machines are ready before the first one runs, and all options are read before a program is loaded. Returns an exit
+// status.
 int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 {
 	DeviceBusHost &bus = shared.bus;
 	bool keyboard_claimed = false;
 
-	for (size_t i = 0; i < machines.size() && !interrupted.load(std::memory_order_relaxed); i++) {
+	for (size_t i = 0; i < machines.size(); i++) {
 		Machine &machine = machines[i];
 		int status = 1;
 
-		std::fprintf(stderr, "INFO: machine %zu: %s, %u-bit addresses (core %s, target %s)\n", i, machine.module->arch,
-			machine.module->address_width, machine.module->core_version, machine.module->target_version);
+		if (shared.module_options) {
+			std::fprintf(stderr, "INFO: machine %zu: %s, %u-bit addresses (core %s, target %s)\n", i,
+				machine.module->arch, machine.module->address_width, machine.module->core_version,
+				machine.module->target_version);
+		}
 		machine.handle = machine.module->create(static_cast<int>(machine.args.size()), machine.args.data(),
 			static_cast<uint32_t>(i), &status);
 		if (machine.handle == nullptr) {
 			return status;
 		}
-		if (machine.module->uses_keyboard(machine.handle)) {
+		const auto mode = machine.module->console_mode(machine.handle);
+		if (mode == ATHRILL_CONSOLE_TCP && shared.console_port == 0) {
+			std::fprintf(stderr, "ERROR: machine group %zu: --console tcp requires --console-port\n", i);
+			return 1;
+		}
+		if (mode == ATHRILL_CONSOLE_STDIO) {
 			if (keyboard_claimed) {
-				std::fprintf(stderr, "ERROR: machine group %zu: only one machine may use the keyboard (--console stdio)\n", i);
+				std::fprintf(stderr, "ERROR: machine group %zu: only one machine may use the keyboard "
+					"(--console stdio)\n", i);
 				return 1;
 			}
 			keyboard_claimed = true;
 		}
 	}
+	for (size_t i = 0; i < machines.size(); i++) {
+		Machine &machine = machines[i];
+		int status = machine.module->load(machine.handle);
+
+		if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
+			return status;
+		}
+#ifndef _WIN32
+		if (shared.console_port != 0) {
+			auto &console = shared.consoles.emplace_back();
+			console.ops = machine.module->enable_console(machine.handle, &console.instance);
+			if (console.ops == nullptr) {
+				std::fprintf(stderr, "ERROR: machine group %zu: TCP console is not available\n", i);
+				return 1;
+			}
+		}
+#endif
+	}
 	for (auto &client : clients) {
 		Machine &machine = machines[client.machine];
 
-		if (machine.handle != nullptr) {
-			machine.module->set_time_gate(machine.handle, advance, &client);
-		}
+		machine.module->set_time_gate(machine.handle, advance, &client);
 	}
 	for (auto &machine : machines) {
-		if (bus.is_used() && machine.handle != nullptr) {
+		if (bus.is_used()) {
 			machine.module->set_device_bus(machine.handle, bus.ops(), bus.buses());
 		}
 	}
@@ -401,19 +513,6 @@ void *load_module_symbol(const std::string &path, const char *symbol)
 	return address;
 }
 
-bool has_machine_modules(int argc, const char *argv[])
-{
-	for (int i = 1; i < argc; i++) {
-		if (std::strcmp(argv[i], "--cpu") == 0 || std::strcmp(argv[i], "--max-delay-usec") == 0
-			|| std::strcmp(argv[i], "--time") == 0 || std::strcmp(argv[i], "--device-bus") == 0
-			|| std::strcmp(argv[i], "--physics") == 0 || std::strcmp(argv[i], "--physics-cycle-usec") == 0
-			|| std::strcmp(argv[i], "--bus-config") == 0 || std::strcmp(argv[i], "--bus") == 0) {
-			return true;
-		}
-	}
-	return false;
-}
-
 int run_machine_modules(int argc, const char *argv[])
 {
 	Shared shared;
@@ -421,13 +520,20 @@ int run_machine_modules(int argc, const char *argv[])
 	std::deque<TimeClient> clients;
 	Machines machines;
 
+	shared.module_options = has_module_options(argc, argv);
+	if (shared.module_options) {
+		time.max_delay_us = 1000;
+	}
 	if (!parse(argc, argv, machines, time, shared)) {
-		return usage();
+		return shared.module_options ? usage() : 1;
 	}
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install the signal handlers\n", stderr);
 		return 1;
 	}
+#ifdef _WIN32
+	winsock_init();
+#endif
 	if (!load_modules(machines) || !load_time(time, machines.size(), shared.is_used())) {
 		return 1;
 	}
@@ -445,5 +551,14 @@ int run_machine_modules(int argc, const char *argv[])
 	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
 		return status;
 	}
+#ifndef _WIN32
+	if (shared.console_port != 0) {
+		ConsoleServer server(std::move(shared.consoles));
+		if (!server.start(shared.console_port)) {
+			return 1;
+		}
+		return run(machines, time);
+	}
+#endif
 	return run(machines, time);
 }

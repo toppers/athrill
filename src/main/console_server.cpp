@@ -1,8 +1,6 @@
 #include "console_server.h"
 
-#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
-#include "console_endpoint.h"
-
+#ifndef _WIN32
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -33,7 +31,7 @@ struct Connection {
 	std::string line;
 	std::string reply;
 	size_t reply_sent = 0;
-	ConsoleEndpoint *endpoint = nullptr;
+	const MachineConsole *endpoint = nullptr;
 	bool closing = false;
 	bool rejected = false;
 	size_t discard_remaining = 64 * 1024;
@@ -51,7 +49,7 @@ void reject(Connection &client, const std::string &reason)
 	client.deadline = Clock::now() + std::chrono::seconds(5);
 }
 
-void attach(Connection &client, const std::vector<ConsoleEndpoint *> &endpoints)
+void attach(Connection &client, const std::vector<MachineConsole> &endpoints)
 {
 	const std::string prefix = "machine ";
 	if (client.line.compare(0, prefix.size(), prefix) != 0 || client.line.size() == prefix.size()) {
@@ -81,15 +79,15 @@ void attach(Connection &client, const std::vector<ConsoleEndpoint *> &endpoints)
 		reject(client, "no such " + name);
 		return;
 	}
-	auto *endpoint = endpoints[index];
-	switch (endpoint->attach()) {
-	case ConsoleEndpoint::AttachResult::busy:
+	const auto *endpoint = &endpoints[index];
+	switch (endpoint->ops->attach(endpoint->instance)) {
+	case ATHRILL_CONSOLE_BUSY:
 		reject(client, name + " is busy");
 		break;
-	case ConsoleEndpoint::AttachResult::stopped:
+	case ATHRILL_CONSOLE_STOPPED:
 		reject(client, name + " has stopped");
 		break;
-	case ConsoleEndpoint::AttachResult::ok:
+	case ATHRILL_CONSOLE_OK:
 		client.endpoint = endpoint;
 		client.reply = "ok\n";
 		break;
@@ -112,7 +110,7 @@ bool discard_input(Connection &client)
 	return client.discard_remaining != 0;
 }
 
-bool receive(Connection &client, const std::vector<ConsoleEndpoint *> &endpoints)
+bool receive(Connection &client, const std::vector<MachineConsole> &endpoints)
 {
 	if (client.endpoint == nullptr) {
 		// Read only the handshake; pipelined console input remains in the socket.
@@ -134,14 +132,15 @@ bool receive(Connection &client, const std::vector<ConsoleEndpoint *> &endpoints
 		}
 	}
 	else {
-		uint8 data[4096];
-		const uint32 size = std::min<uint32>(sizeof(data), client.endpoint->input_capacity());
+		uint8_t data[4096];
+		const auto &endpoint = *client.endpoint;
+		const uint32_t size = std::min<uint32_t>(sizeof(data), endpoint.ops->input_capacity(endpoint.instance));
 		if (size != 0) {
 			const ssize_t count = recv(client.fd, data, size, 0);
 			if (count <= 0) {
 				return count < 0 && retry_io();
 			}
-			client.endpoint->client_input(data, static_cast<uint32>(count));
+			endpoint.ops->client_input(endpoint.instance, data, static_cast<uint32_t>(count));
 		}
 	}
 	return true;
@@ -166,14 +165,14 @@ bool transmit(Connection &client)
 		return true;
 	}
 	if (client.endpoint != nullptr) {
-		unsigned char data[4096];
-		const size_t size = client.endpoint->copy_output(data, sizeof(data));
+		uint8_t data[4096];
+		const size_t size = client.endpoint->ops->copy_output(client.endpoint->instance, data, sizeof(data));
 		if (size != 0) {
 			const ssize_t count = send(client.fd, data, size, 0);
 			if (count <= 0) {
 				return count < 0 && retry_io();
 			}
-			client.endpoint->consume_output(static_cast<size_t>(count));
+			client.endpoint->ops->consume_output(client.endpoint->instance, static_cast<size_t>(count));
 		}
 	}
 	return true;
@@ -182,13 +181,13 @@ bool transmit(Connection &client)
 void close_client(Connection &client)
 {
 	if (client.endpoint != nullptr) {
-		client.endpoint->detach();
+		client.endpoint->ops->detach(client.endpoint->instance);
 	}
 	close(client.fd);
 }
 }
 
-ConsoleServer::ConsoleServer(std::vector<ConsoleEndpoint *> endpoints)
+ConsoleServer::ConsoleServer(std::vector<MachineConsole> endpoints)
 	: endpoints(std::move(endpoints))
 {
 }
@@ -240,15 +239,19 @@ void ConsoleServer::run()
 			if (client.closing) {
 				// POLLHUP stays ready even without POLLIN. Wait for input space
 				// on the next poll iteration instead of spinning on a full queue.
-				const int fd = client.endpoint->input_capacity() != 0 ? client.fd : -1;
+				const auto &endpoint = *client.endpoint;
+				const int fd = endpoint.ops->input_capacity(endpoint.instance) != 0 ? client.fd : -1;
 				events.push_back({fd, POLLIN, 0});
 				continue;
 			}
 			short flags = 0;
-			if (client.draining() || (!client.rejected && (client.endpoint == nullptr || client.endpoint->input_capacity() != 0))) {
+			const auto *endpoint = client.endpoint;
+			if (client.draining() || (!client.rejected
+				&& (endpoint == nullptr || endpoint->ops->input_capacity(endpoint->instance) != 0))) {
 				flags |= POLLIN;
 			}
-			if (client.reply_sent < client.reply.size() || (client.endpoint != nullptr && client.endpoint->has_output())) {
+			if (client.reply_sent < client.reply.size()
+				|| (endpoint != nullptr && endpoint->ops->has_output(endpoint->instance))) {
 				flags |= POLLOUT;
 			}
 			events.push_back({client.fd, flags, 0});
@@ -271,7 +274,7 @@ void ConsoleServer::run()
 				client.closing = true;
 			}
 			bool keep = !(ready & (POLLERR | POLLNVAL)) && (client.closing || client.draining() || !(ready & POLLHUP));
-			if (client.endpoint != nullptr && client.endpoint->stopped()) {
+			if (client.endpoint != nullptr && client.endpoint->ops->stopped(client.endpoint->instance)) {
 				keep = false;
 			}
 			if (client.endpoint == nullptr && Clock::now() >= client.deadline) {
