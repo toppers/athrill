@@ -14,14 +14,16 @@ bool has_machine_groups(int argc, const char *argv[])
 }
 
 #if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && defined(ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
-#include "machine/athrill_machine.h"
+#include "machine_group.h"
+#if !defined(_WIN32)
+#include "machine_modules.h"
+#endif
 #include "console_server.h"
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
-#include <memory>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -58,44 +60,7 @@ bool install_signals()
 #endif
 }
 
-struct OptionsDeleter {
-	void operator()(CmdOptionType *options) const
-	{
-		std::free(options->load_file.data);
-		delete options;
-	}
-};
-
-struct FileCloser {
-	void operator()(FILE *stream) const
-	{
-		std::fclose(stream);
-	}
-};
-
-struct Group {
-	std::unique_ptr<CmdOptionType, OptionsDeleter> options{new CmdOptionType{}};
-	std::unique_ptr<FILE, FileCloser> console;
-	std::unique_ptr<FILE, FileCloser> log;
-	AthrillMachine::Handle machine;
-	int status = 0;
-	ConsoleMode console_mode = CONSOLE_DEFAULT;
-};
-
-bool open_output(std::unique_ptr<FILE, FileCloser> &stream, const char *path)
-{
-	if (path == nullptr) {
-		return true;
-	}
-	stream.reset(std::fopen(path, "wb"));
-	if (!stream) {
-		std::fprintf(stderr, "ERROR: cannot open output file %s\n", path);
-		return false;
-	}
-	return true;
-}
-
-int create_groups(int argc, const char *argv[], int first, unsigned port, std::vector<Group> &groups)
+int create_groups(int argc, const char *argv[], int first, unsigned port, std::vector<MachineGroup> &groups)
 {
 	if (std::strcmp(argv[first], "--machine") != 0) {
 		std::fputs("ERROR: machine options must follow --machine\n", stderr);
@@ -108,11 +73,8 @@ int create_groups(int argc, const char *argv[], int first, unsigned port, std::v
 			end++;
 		}
 		const size_t index = groups.size();
-		Group &group = groups.emplace_back();
-		const char *console = nullptr;
-		const char *log = nullptr;
-		if (!parse_machine_args(end - start, argv + start, group.options.get(), &group.console_mode, &console, &log, static_cast<unsigned>(index))) {
-			std::fprintf(stderr, "ERROR: machine group %zu: invalid options\n", index);
+		MachineGroup &group = groups.emplace_back();
+		if (!group.parse(end - start, argv + start, index)) {
 			return 1;
 		}
 		if (group.console_mode == CONSOLE_TCP && port == 0) {
@@ -126,23 +88,17 @@ int create_groups(int argc, const char *argv[], int first, unsigned port, std::v
 			}
 			keyboard_claimed = true;
 		}
-		if (!open_output(group.console, console) || !open_output(group.log, log)) {
-			std::fprintf(stderr, "ERROR: machine group %zu: invalid options or output files\n", index);
+		if (!group.open_outputs(index)) {
 			return 1;
 		}
 		start = end;
 	}
 	for (size_t index = 0; index < groups.size(); index++) {
 		auto &group = groups[index];
-		MachineError error;
-		group.machine = AthrillMachine::create(*group.options, error);
-		if (!group.machine) {
-			std::fprintf(stderr, "ERROR: machine group %zu: creation failed\n", index);
-			return error.exit_status;
+		int status = group.create(index);
+		if (status != 0) {
+			return status;
 		}
-		group.machine->set_output(stdout, group.log.get());
-		group.machine->set_console_log(group.console.get());
-		group.machine->clock.console_stdio = group.console_mode == CONSOLE_STDIO;
 #if !defined(_WIN32)
 		if (port != 0) {
 			group.machine->enable_console_endpoint(group.console_mode != CONSOLE_STDIO);
@@ -165,14 +121,14 @@ int create_groups(int argc, const char *argv[], int first, unsigned port, std::v
 	return 0;
 }
 
-void stop_groups(std::vector<Group> &groups)
+void stop_groups(std::vector<MachineGroup> &groups)
 {
 	for (auto &group : groups) {
 		group.machine->request_stop();
 	}
 }
 
-int execute_groups(std::vector<Group> &groups)
+int execute_groups(std::vector<MachineGroup> &groups)
 {
 	std::atomic<size_t> finished{0};
 	std::vector<std::thread> threads;
@@ -220,6 +176,11 @@ bool machine_groups_supported()
 
 int run_machine_groups(int argc, const char *argv[])
 {
+#if !defined(_WIN32)
+	if (has_machine_modules(argc, argv)) {
+		return run_machine_modules(argc, argv);
+	}
+#endif
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install machine signal handlers\n", stderr);
 		return 1;
@@ -259,7 +220,7 @@ int run_machine_groups(int argc, const char *argv[])
 		std::fputs("ERROR: --console-port requires --machine\n", stderr);
 		return 1;
 	}
-	std::vector<Group> groups;
+	std::vector<MachineGroup> groups;
 	int status = create_groups(argc, argv, first, port, groups);
 	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
 		return status;

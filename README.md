@@ -27,6 +27,9 @@ targets a common block builder and cache; a target translates its own instructio
 bit-identical: PX4 runs about 1.8 times faster on the STM32 target (RTF 3.2 to 3.5 with tick skip) and 2.9 times
 faster on the RISC-V target (RTF 4.5). The targets' READMEs have the measurements.
 
+Machines with different CPUs, 32-bit and 64-bit, run side by side in one process with
+[`athrill3 --machine`](docs/multi-instance.md).
+
 Command-line options, memory maps, and core device parameters are described in the
 [configuration reference](docs/configuration.md).
 

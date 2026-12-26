@@ -6,6 +6,7 @@
 
 #include "machine/athrill_machine.h"
 #include "machine_cli.h"
+#include "athrill_version.h"
 #include "hakoniwa/athrill_hakoniwa.h"
 
 extern "C" {
@@ -24,14 +25,6 @@ extern "C" {
 #include "athrill_exdev_header.h"
 #include "athrill_device.h"
 }
-
-/*
- * version: X.Y.Z
- *  X: generation
- *  Y: function
- *  Z: bug fix, small changes
- */
-#define ATHRILL_CORE_VERSION "3.1.0"
 
 #ifndef ATHRILL_TARGET_ARCH
 #define ATHRILL_TARGET_ARCH "UNKNOWN"
@@ -199,6 +192,7 @@ int main(int argc, const char *argv[])
 			std::cout << "Usage:athrill3 --machine <options> [--machine <options> ...] (optional --console stdio, --console-log <file>, --log <file> per group)\n";
 #else
 			std::cout << "Usage:athrill3 [--console-port <port>] --machine <options> [--machine <options> ...] (optional --console stdio|tcp, --console-log <file>, --log <file> per group)\n";
+			std::cout << "Usage:athrill3 [--max-delay-usec <usec>] --machine [--cpu <module>] <options> [--machine ...] (machines of other CPUs with one time, docs/multi-instance.md)\n";
 #endif
 		}
 		return 0;

@@ -1,0 +1,361 @@
+/*
+ * athrill3 --machine with machines of other CPUs, and with a time that all machines share. A machine is run through the
+ * interface of a CPU module (inc/athrill_cpu_module.h) only: athrill3's own CPU has the same one, without a library.
+ */
+#include "machine_modules.h"
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <vector>
+
+#include "athrill_conductor.h"
+#include "athrill_cpu_module.h"
+#include "athrill_time_module.h"
+#include "athrill_version.h"
+extern "C" {
+#include "shared_library.h"
+}
+
+// athrill3's own CPU (athrill_cpu_module.cpp)
+extern "C" const AthrillCpuModule *athrill_cpu_module(void);
+
+namespace {
+std::atomic<bool> interrupted{false};
+static_assert(std::atomic<bool>::is_always_lock_free, "signal flag must be lock-free");
+
+// An AthrillMachine of 32 or 64 bits, behind its module's interface.
+struct Machine {
+	std::string path;			// of its module; empty: athrill3's own CPU
+	std::vector<const char *> args;		// for its module
+	const AthrillCpuModule *module = nullptr;
+	AthrillCpuMachine *handle = nullptr;
+	int status = 0;
+
+	Machine() = default;
+	Machine(const Machine &) = delete;
+	Machine &operator=(const Machine &) = delete;
+	~Machine()
+	{
+		if (handle != nullptr) {
+			module->destroy(handle);
+		}
+	}
+};
+using Machines = std::deque<Machine>;
+
+// What keeps the machines' clocks together: the conductor, or the library of --time <module>.
+struct SharedTime {
+	std::string path;
+	uint64_t max_delay_us = 1000;	// 0: each machine runs freely
+	const AthrillTimeModule *module = nullptr;
+	AthrillTimeConductor *conductor = nullptr;
+
+	SharedTime() = default;
+	SharedTime(const SharedTime &) = delete;
+	SharedTime &operator=(const SharedTime &) = delete;
+	~SharedTime()
+	{
+		if (conductor != nullptr) {
+			module->destroy(conductor);
+		}
+	}
+};
+
+// One machine as a client of the shared time.
+struct TimeClient {
+	const SharedTime *time;
+	uint32_t machine;
+};
+
+int usage()
+{
+	std::fputs("Usage: athrill3 [--max-delay-usec <usec>] [--time <module>] "
+		"--machine [--cpu <module>] <options> <load_file> "
+		"[--machine [--cpu <module>] <options> <load_file> ...]\n"
+		"  --cpu <module>  another CPU: a library that its target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
+		"  --max-delay-usec <usec>  how far one machine may be behind another (1000); 0: they do not wait for each other\n"
+		"  --time <module> a library that keeps the clocks together in place of athrill3 (inc/athrill_time_module.h)\n"
+		"  <options>       as after athrill3 --machine; --console tcp is not available with these options\n", stderr);
+	return 1;
+}
+
+void stop_signal(int)
+{
+	// Only the coordinating thread may access the machines.
+	if (interrupted.exchange(true, std::memory_order_relaxed)) {
+		std::_Exit(1);
+	}
+}
+
+bool install_signals()
+{
+	struct sigaction action{};
+
+	action.sa_handler = stop_signal;
+	sigemptyset(&action.sa_mask);
+	return sigaction(SIGINT, &action, nullptr) == 0
+		&& sigaction(SIGTERM, &action, nullptr) == 0
+		&& std::signal(SIGPIPE, SIG_IGN) != SIG_ERR;
+}
+
+// The words of each --machine; --cpu <module> is for the host, the others are for the module.
+bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time)
+{
+	for (int i = 1; i < argc; i++) {
+		if (std::strcmp(argv[i], "--machine") == 0) {
+			machines.emplace_back();
+			continue;
+		}
+		if (machines.empty() && std::strcmp(argv[i], "--time") == 0 && i + 1 < argc) {
+			time.path = argv[++i];
+			continue;
+		}
+		if (machines.empty() && std::strcmp(argv[i], "--max-delay-usec") == 0 && i + 1 < argc) {
+			char *end;
+			time.max_delay_us = std::strtoull(argv[++i], &end, 10);
+			if (end == argv[i] || *end != '\0' || time.max_delay_us > 1000000) {
+				std::fputs("ERROR: --max-delay-usec: 0 to 1000000 usec\n", stderr);
+				return false;
+			}
+			continue;
+		}
+		if (machines.empty()) {
+			std::fprintf(stderr, "ERROR: %s: options must follow --machine\n", argv[i]);
+			return false;
+		}
+		Machine &machine = machines.back();
+		if (std::strcmp(argv[i], "--cpu") != 0) {
+			machine.args.push_back(argv[i]);
+			continue;
+		}
+		if (!machine.path.empty() || i + 1 == argc || std::strcmp(argv[i + 1], "--machine") == 0) {
+			std::fprintf(stderr, "ERROR: machine group %zu: --cpu needs one module\n", machines.size() - 1);
+			return false;
+		}
+		machine.path = argv[++i];
+	}
+	return !machines.empty();
+}
+
+// Modules stay loaded to the end of the process: their exit handlers may still run.
+void *load_symbol(const std::string &path, const char *symbol)
+{
+	char error[512] = "";
+	// Without a directory the system would look in its own places only.
+	const std::string file = (path.find('/') == std::string::npos) ? "./" + path : path;
+	auto library = athrill_shared_library_open(file.c_str(), error, sizeof(error));
+	if (library == nullptr) {
+		std::fprintf(stderr, "ERROR: %s: %s\n", path.c_str(), error);
+		return nullptr;
+	}
+	void *address = athrill_shared_library_symbol(library, symbol, error, sizeof(error));
+	if (address == nullptr) {
+		std::fprintf(stderr, "ERROR: %s has no %s: it is not such a module of athrill3\n", path.c_str(), symbol);
+	}
+	return address;
+}
+
+bool load_time(SharedTime &time, size_t machine_num)
+{
+	if (time.max_delay_us == 0 || (time.path.empty() && machine_num == 1)) {
+		return true;
+	}
+	if (time.path.empty()) {
+		time.module = athrill_conductor();
+		time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.max_delay_us * 1000U);
+		return true;
+	}
+	auto function = reinterpret_cast<AthrillTimeModuleFunction>(load_symbol(time.path, ATHRILL_TIME_MODULE_SYMBOL));
+	if (function == nullptr) {
+		return false;
+	}
+	time.module = function();
+	if (time.module == nullptr || time.module->magic != ATHRILL_TIME_MODULE_MAGIC
+		|| time.module->abi != ATHRILL_TIME_MODULE_ABI) {
+		std::fprintf(stderr, "ERROR: %s has another time module interface than athrill3\n", time.path.c_str());
+		return false;
+	}
+	time.conductor = time.module->create(static_cast<uint32_t>(machine_num), time.max_delay_us * 1000U);
+	return time.conductor != nullptr;
+}
+
+const AthrillCpuModule *load_module(const std::string &path)
+{
+	auto function = reinterpret_cast<AthrillCpuModuleFunction>(load_symbol(path, ATHRILL_CPU_MODULE_SYMBOL));
+	const AthrillCpuModule *module = (function != nullptr) ? function() : nullptr;
+	if (module == nullptr || module->magic != ATHRILL_CPU_MODULE_MAGIC) {
+		std::fprintf(stderr, "ERROR: %s is not a CPU module of athrill3\n", path.c_str());
+		return nullptr;
+	}
+	if (module->abi != ATHRILL_CPU_MODULE_ABI) {
+		std::fprintf(stderr, "ERROR: %s has CPU module interface %u, athrill3 %u: build both from one core\n",
+			path.c_str(), module->abi, ATHRILL_CPU_MODULE_ABI);
+		return nullptr;
+	}
+	if (std::strcmp(module->core_version, ATHRILL_CORE_VERSION) != 0) {
+		std::fprintf(stderr, "ERROR: %s has Athrill core %s, athrill3 %s: build both from one core\n",
+			path.c_str(), module->core_version, ATHRILL_CORE_VERSION);
+		return nullptr;
+	}
+	return module;
+}
+
+bool load_modules(Machines &machines)
+{
+	for (auto &machine : machines) {
+		machine.module = machine.path.empty() ? athrill_cpu_module() : load_module(machine.path);
+		if (machine.module == nullptr) {
+			return false;
+		}
+	}
+	return true;
+}
+
+AthrillSimTime advance(void *context, AthrillSimTime now)
+{
+	const auto *client = static_cast<const TimeClient *>(context);
+
+	return client->time->module->advance(client->time->conductor, client->machine, now);
+}
+
+// All machines are ready before the first one runs. Returns an exit status.
+int create(Machines &machines, std::deque<TimeClient> &clients)
+{
+	bool keyboard_claimed = false;
+
+	for (size_t i = 0; i < machines.size() && !interrupted.load(std::memory_order_relaxed); i++) {
+		Machine &machine = machines[i];
+		int status = 1;
+
+		std::fprintf(stderr, "INFO: machine %zu: %s, %u-bit addresses (core %s, target %s)\n", i, machine.module->arch,
+			machine.module->address_width, machine.module->core_version, machine.module->target_version);
+		machine.handle = machine.module->create(static_cast<int>(machine.args.size()), machine.args.data(),
+			static_cast<uint32_t>(i), &status);
+		if (machine.handle == nullptr) {
+			return status;
+		}
+		if (machine.module->uses_keyboard(machine.handle)) {
+			if (keyboard_claimed) {
+				std::fprintf(stderr, "ERROR: machine group %zu: only one machine may use the keyboard (--console stdio)\n", i);
+				return 1;
+			}
+			keyboard_claimed = true;
+		}
+	}
+	for (auto &client : clients) {
+		Machine &machine = machines[client.machine];
+
+		if (machine.handle != nullptr) {
+			machine.module->set_time_gate(machine.handle, advance, &client);
+		}
+	}
+	for (size_t i = 0; i < machines.size() && !interrupted.load(std::memory_order_relaxed); i++) {
+		int status = machines[i].module->start(machines[i].handle);
+
+		if (status != 0) {
+			return status;
+		}
+	}
+	return 0;
+}
+
+void stop(Machines &machines, const SharedTime &time)
+{
+	for (auto &machine : machines) {
+		machine.module->request_stop(machine.handle);
+	}
+	if (time.conductor != nullptr) {
+		time.module->stop(time.conductor);
+	}
+}
+
+// Each machine in a thread of its own; one that ends leaves the others running. Returns an exit status.
+int run(Machines &machines, const SharedTime &time)
+{
+	std::atomic<size_t> finished{0};
+	std::vector<std::thread> threads;
+	int status = 0;
+
+	threads.reserve(machines.size());
+	try {
+		for (size_t i = 0; i < machines.size(); i++) {
+			threads.emplace_back([&machine = machines[i], &time, &finished, i] {
+				machine.status = machine.module->run(machine.handle);
+				if (time.conductor != nullptr) {
+					time.module->leave(time.conductor, static_cast<uint32_t>(i));
+				}
+				finished.fetch_add(1, std::memory_order_relaxed);
+			});
+		}
+	}
+	catch (const std::system_error &error) {
+		std::fprintf(stderr, "ERROR: machine group %zu: %s\n", threads.size(), error.what());
+		status = 1;
+		stop(machines, time);
+	}
+	while (finished.load(std::memory_order_relaxed) < threads.size()) {
+		if (interrupted.load(std::memory_order_relaxed)) {
+			stop(machines, time);
+			break;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	for (auto &thread : threads) {
+		thread.join();
+	}
+	if (interrupted.load(std::memory_order_relaxed)) {
+		return 0;
+	}
+	for (const auto &machine : machines) {
+		if (status == 0) {
+			status = machine.status;
+		}
+	}
+	return status;
+}
+}
+
+bool has_machine_modules(int argc, const char *argv[])
+{
+	for (int i = 1; i < argc; i++) {
+		if (std::strcmp(argv[i], "--cpu") == 0 || std::strcmp(argv[i], "--max-delay-usec") == 0
+			|| std::strcmp(argv[i], "--time") == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+int run_machine_modules(int argc, const char *argv[])
+{
+	SharedTime time;
+	std::deque<TimeClient> clients;
+	Machines machines;
+
+	if (!parse(argc, argv, machines, time)) {
+		return usage();
+	}
+	if (!install_signals()) {
+		std::fputs("ERROR: cannot install the signal handlers\n", stderr);
+		return 1;
+	}
+	if (!load_modules(machines) || !load_time(time, machines.size())) {
+		return 1;
+	}
+	for (size_t i = 0; time.conductor != nullptr && i < machines.size(); i++) {
+		clients.push_back({&time, static_cast<uint32_t>(i)});
+	}
+	int status = create(machines, clients);
+	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
+		return status;
+	}
+	return run(machines, time);
+}

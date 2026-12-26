@@ -323,8 +323,42 @@ uint64 MachineClock::batch_budget() const
 	if (remaining < budget) {
 		budget = remaining;
 	}
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	/* Without a next event min_intr_interval does not have the shared time's limit. */
+	if ((time_gate != nullptr) && ((time_gate_clock - device_clock.clock) < budget)) {
+		budget = time_gate_clock - device_clock.clock;
+	}
+#endif
 	return budget;
 }
+
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+/*
+ * Before anything happens at the current clock, in the devices or in the CPU: waits when the clock is past the time that
+ * all machines share. Then what the others did up to that time is complete. cpu_freq is in MHz.
+ */
+void MachineClock::wait_for_shared_time(uint32 cpu_freq)
+{
+	const CpuClock cpu_clock(cpu_freq);
+
+	while (device_clock.clock >= time_gate_clock) {
+		if (stop_requested.load(std::memory_order_relaxed)) {
+			time_gate_clock = device_clock.clock + 1U;
+			return;
+		}
+		time_gate_clock = cpu_clock.first_clock_at(time_gate(time_gate_context, cpu_clock.time_of(device_clock.clock)));
+	}
+}
+
+/* After the devices have told their next event: a skip goes no further than the shared time either. */
+void MachineClock::limit_to_shared_time()
+{
+	if ((device_clock.min_intr_interval != DEVICE_CLOCK_MAX_INTERVAL)
+		&& ((time_gate_clock - device_clock.clock) < device_clock.min_intr_interval)) {
+		device_clock.min_intr_interval = time_gate_clock - device_clock.clock;
+	}
+}
+#endif
 
 /* A core that cannot go on ends its machine. */
 void MachineClock::stop_cpu(CpuType &cpu, CoreIdType id)
@@ -437,6 +471,11 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 	CoreIdType i = 0;
 	Std_ReturnType err;
 
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+	if (clock.has_time_gate()) {
+		clock.wait_for_shared_time(cpu.cpu_freq);
+	}
+#endif
 	if (clock.console_pending.pending()) {
 		clock.console_pending.drain(&clock.console_input, device_clock.clock);
 	}
@@ -453,6 +492,9 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 	if (device_clock.target_device->failed) {
 		clock.failed = true;
 		return TRUE;
+	}
+	if (clock.has_time_gate()) {
+		clock.limit_to_shared_time();
 	}
 #endif
 	if (clock.is_process() && athrill_hakoniwa_stage(device_clock.clock, cpu.cpu_freq,
