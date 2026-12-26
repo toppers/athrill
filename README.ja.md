@@ -21,6 +21,10 @@ Athrill は仮想クロック（1命令1クロック，アイドル時間は飛�
 
 32ビットと64ビットなど，CPUの異なるマシンを1つのプロセスで並べて動かせます（[`athrill3 --machine`（英語）](docs/multi-instance.md)）．
 
+**デモ：[3D LiDAR 付きの PX4 と Linux（英語）](docs/px4-lidar-demo.md)**．無改造の PX4 ファームウェアを動かす仮想マイコン，
+ROS 2 を動かす仮想の Linux コンピュータ，LiDAR 付きのドローンが飛ぶ世界を，1つのプロセスで動かします．
+Gazebo での動かし方，構成図，速さの測定結果があります．
+
 起動オプション，メモリマップ，コア共通のデバイスパラメータは
 [configuration reference（英語）](docs/configuration.md)にまとめています．
 

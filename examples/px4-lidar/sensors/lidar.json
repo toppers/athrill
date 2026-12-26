@@ -1,0 +1,32 @@
+{
+ "type": "lidar",
+ "sdf_version": "1.11",
+ "sensor": {
+  "@name": "lidar",
+  "@type": "lidar",
+  "update_rate": 10,
+  "lidar": {
+   "scan": {
+    "horizontal": {
+     "samples": 960,
+     "min_angle": 0.0,
+     "max_angle": 6.2766403224846075
+    },
+    "vertical": {
+     "samples": 16,
+     "min_angle": -0.2617993877991494,
+     "max_angle": 0.2617993877991494
+    }
+   },
+   "range": {
+    "min": 0.5,
+    "max": 100
+   },
+   "noise": {
+    "type": "gaussian",
+    "mean": 0,
+    "stddev": 0.03
+   }
+  }
+ }
+}

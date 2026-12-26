@@ -1,0 +1,32 @@
+{
+ "type": "mag",
+ "sdf_version": "1.11",
+ "sensor": {
+  "@name": "mag",
+  "@type": "magnetometer",
+  "update_rate": 100,
+  "magnetometer": {
+   "x": {
+    "noise": {
+     "@type": "gaussian",
+     "mean": 0,
+     "stddev": 3e-07
+    }
+   },
+   "y": {
+    "noise": {
+     "@type": "gaussian",
+     "mean": 0,
+     "stddev": 3e-07
+    }
+   },
+   "z": {
+    "noise": {
+     "@type": "gaussian",
+     "mean": 0,
+     "stddev": 3e-07
+    }
+   }
+  }
+ }
+}
