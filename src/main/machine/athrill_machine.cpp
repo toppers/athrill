@@ -454,7 +454,9 @@ AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options,
 			return nullptr;
 		}
 	}
-	uint32 cpu_freq = DEFAULT_CPU_FREQ;
+	// Known before the devices are made: they get it from here, too.
+	uint32 &cpu_freq = machine->cpu().cpu_freq;
+	cpu_freq = DEFAULT_CPU_FREQ;
 	(void)machine->config.get_devcfg_value("DEVICE_CPU_FREQ", &cpu_freq);
 	if (cpu_freq == 0U) {
 		std::cerr << "ERROR: DEVICE_CPU_FREQ is in MHz, and must not be 0\n";

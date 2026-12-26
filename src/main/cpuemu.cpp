@@ -713,9 +713,6 @@ void *cpuemu_thread_run(void* arg)
 		cpu_set_core_pc(core_id, debug_options.reset_pc);
 	}
 
-	cpu.cpu_freq = DEFAULT_CPU_FREQ; /* 100MHz */
-	(void)config.get_devcfg_value("DEVICE_CPU_FREQ", &cpu.cpu_freq);
-
 	(void)config.get_devcfg_value("DEBUG_FUNC_ENABLE_SKIP_CLOCK", (uint32*)&device_clock.enable_skip);
 	(void)config.get_devcfg_value("DEBUG_FUNC_REAL_TIME", &clock.real_time);
 	(void)config.get_devcfg_value("DEBUG_FUNC_PROGRESS_MSEC", &clock.progress_msec);
