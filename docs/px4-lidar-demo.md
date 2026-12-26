@@ -95,9 +95,9 @@ PX4 for the Pixhawk 4, v1.17.0 as PX4 builds it, and the Linux image with ROS 2 
 ```bash
 cd "$HOME/px4-lidar"
 curl -LO https://github.com/hakoniwalab/athrill-target-stm32/releases/download/v1.1.0/px4_fmu-v5_default.elf
-curl -LO https://github.com/hakoniwalab/athrill-target-armv8a/releases/download/px4-lidar-demo-1/linux-px4-lidar.elf
+curl -LO https://github.com/hakoniwalab/athrill-target-armv8a/releases/download/px4-lidar-demo-2/linux-px4-lidar.elf
 echo "f8a78a13f3a545305cce45eeef677e4d436325ee6a6065b1753c387283f3d05e  px4_fmu-v5_default.elf
-a55925d3c32de820234ed7e9d1b92bfbff2c088cfc084d104b2bb16580c3e901  linux-px4-lidar.elf" | shasum -a 256 -c
+188924ece2af85d982c549eea1964f248718f76038df87178246fcdb4d07562c  linux-px4-lidar.elf" | shasum -a 256 -c
 ```
 
 To build the Linux image yourself: [`linux/build-image.sh`](../examples/px4-lidar/linux/build-image.sh).
@@ -141,20 +141,37 @@ The first run also makes PX4's SD card with the vehicle's parameters. The flight
 packets that the LiDAR sent, the eight stops and `PASS`:
 
 ```text
-LIDAR3D: 819 scans, 32760 packets, missed 0, digest 6050d7fed837148c
-32.667451 stop 0 reached: north 2.66 east -0.01 height 1.96
-36.068691 stop 1 reached: north 7.63 east -0.00 height 1.82
-40.722293 stop 2 reached: north 10.40 east -4.65 height 2.83
-46.319239 stop 3 reached: north 2.38 east -7.49 height 2.07
-51.718939 stop 4 reached: north -5.65 east -6.11 height 2.88
-57.966313 stop 5 reached: north -7.04 east 4.61 height 1.86
-63.966934 stop 6 reached: north 1.65 east 7.02 height 3.33
-69.122472 stop 7 reached: north 0.22 east 0.32 height 2.55
-69.122554 PASS: 8 stops
+LIDAR3D: 819 scans, 32760 packets, missed 0, digest 0756053e2617d9c9
+32.815615 stop 0 reached: north 2.65 east -0.01 height 1.97
+36.214362 stop 1 reached: north 7.62 east -0.00 height 1.81
+40.913437 stop 2 reached: north 10.41 east -4.67 height 2.83
+46.470405 stop 3 reached: north 2.39 east -7.48 height 2.07
+51.817497 stop 4 reached: north -5.65 east -6.11 height 2.87
+58.116913 stop 5 reached: north -7.05 east 4.62 height 1.86
+64.118607 stop 6 reached: north 1.65 east 7.02 height 3.34
+69.215240 stop 7 reached: north 0.22 east 0.33 height 2.55
+69.215322 PASS: 8 stops
 ```
 
 The records are in `px4-lidar-run`: `linux.txt` and `px4.txt` are the consoles of the two computers. The lines `cloud` in
 `linux.txt` are the points that the node on Linux received.
+
+## Your own changes to the nodes
+
+[ROS 2 on Athrill](ros2.md) goes on from here: look at the topics from the host, change a node, and exchange it while the
+vehicle flies.
+
+## Fly in real time
+
+A flight runs as fast as the computer can. With `REAL_TIME=1` before the command of step 4, it waits whenever the
+simulated time would run ahead of the real time. The records stay the same.
+
+`run.sh` tells at the end whether the computer kept up: `kept real time`, or how late it was. What is late then is Athrill,
+not the simulated computers. [Performance](#performance) has the speed of whole flights; the take-off and the flight take
+longer than the start.
+
+Real time alone does not show how fast the real boards are. Athrill counts one clock for each instruction, at 216 MHz for
+PX4 and at 100 MHz for Linux, which is much slower than, for example, a Raspberry Pi 4.
 
 ## What can be changed
 
@@ -165,7 +182,7 @@ The records are in `px4-lidar-run`: `linux.txt` and `px4.txt` are the consoles o
 | `buses.json` | the serial line: its delay |
 | `linux/commands.txt`, `px4/start.nsh` | what is typed on the two consoles at the start |
 | `linux/board.dts`, `px4/board.overlay` | the devices of the two boards |
-| `ros2/` | the two nodes. A change needs a new image: `linux/build-image.sh` |
+| `ros2/` | the two nodes: [ROS 2 on Athrill](ros2.md) |
 
 The network model of the LiDAR sends what VLP-16 packets can hold: 16 rings, and a number of directions that is a multiple
 of 24.

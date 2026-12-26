@@ -15,15 +15,18 @@ build /work/src/micro-xrce-dds-agent -DUAGENT_SUPERBUILD=OFF -DUAGENT_USE_SYSTEM
 build /work/src/px4_msgs
 export AMENT_PREFIX_PATH=/demo:$AMENT_PREFIX_PATH LD_LIBRARY_PATH=/demo/lib:$LD_LIBRARY_PATH
 build /example/ros2
-PROGRAMS="/demo/bin/MicroXRCEAgent /demo/bin/px4_tour /demo/bin/points_node"
+PROGRAMS="/demo/bin/MicroXRCEAgent /demo/bin/px4_tour /demo/bin/points_node /usr/sbin/sshd"
+# Messages that a changed node may want, too
+MESSAGES="std_msgs geometry_msgs sensor_msgs nav_msgs tf2_msgs visualization_msgs builtin_interfaces"
 export LD_DEBUG=files
 LD_DEBUG_OUTPUT=/tmp/open-agent timeout -s INT 3 /demo/bin/MicroXRCEAgent udp4 -p 8888 -v 4 < /dev/null > /dev/null 2>&1 || true
 LD_DEBUG_OUTPUT=/tmp/open-tour timeout -s INT 4 /demo/bin/px4_tour > /dev/null 2>&1 || true
 LD_DEBUG_OUTPUT=/tmp/open-points timeout -s INT 4 /demo/bin/points_node > /dev/null 2>&1 || true
 unset LD_DEBUG
 rm -rf /work/root; ROOT=/work/root; mkdir -p $ROOT
-# shellcheck disable=SC2086
-{ ldd $PROGRAMS | grep -o '/[^ )]*'; grep -ohE 'calling init: .*' /tmp/open-* | sed 's/calling init: //'; } | sed 's/:$//' | sort -u > /tmp/files
+for name in $MESSAGES; do ls /opt/ros/jazzy/lib/lib"${name}"__*.so | grep -v _py; done > /tmp/messages
+# shellcheck disable=SC2046,SC2086
+{ cat /tmp/messages; ldd $PROGRAMS $(cat /tmp/messages) | grep -o '/[^ )]*'; grep -ohE 'calling init: .*' /tmp/open-* | sed 's/calling init: //'; } | sed 's/:$//' | sort -u > /tmp/files
 while read -r file; do
 	[ -f "$file" ] || continue
 	mkdir -p "$ROOT$(dirname "$file")"; cp -L "$file" "$ROOT$file"

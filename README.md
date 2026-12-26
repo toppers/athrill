@@ -8,7 +8,7 @@ You can evaluate bare metal programs or embedded control programs running on rea
 Athrill started in the TOPPERS project with the V850. Version 3
 (`athrill3`, from v3.0.0) is a CPU-independent core in C++, with one
 repository per target; the C generation ends with v1.2.1.
-Athrill supports four instruction sets:
+Athrill supports five instruction sets:
 
 | Target repository | Instruction set | What runs on it |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ Athrill supports four instruction sets:
 | [athrill-target-rh850f1x](https://github.com/toppers/athrill-target-rh850f1x) | RH850 (F1x) | programs for the RH850/F1x microcontrollers |
 | [athrill-target-riscv](https://github.com/hakoniwalab/athrill-target-riscv) | RISC-V (RV64IMFC) | PX4 on the AIFoundry Erbium board, a board target in upstream PX4 |
 | [athrill-target-stm32](https://github.com/hakoniwalab/athrill-target-stm32) | Armv7-M (Cortex-M7) | the unmodified PX4 firmware of Pixhawk 4 (`px4_fmu-v5`), flown from QGroundControl |
+| [athrill-target-armv8a](https://github.com/hakoniwalab/athrill-target-armv8a) | Armv8-A (AArch64) | Linux, and ROS 2 on it |
 
 Athrill runs on a virtual clock (one clock per instruction, idle time
 skipped), so a run repeats exactly from the same inputs, and it can run in
@@ -33,6 +34,9 @@ Machines with different CPUs, 32-bit and 64-bit, run side by side in one process
 **Demo: [PX4 and a Linux computer with a 3D LiDAR](docs/px4-lidar-demo.md).** Unmodified PX4 firmware on one virtual
 computer, ROS 2 on Linux on another, and a drone in a simulated world with a LiDAR, all in one process: how to run it with
 Gazebo, how it is built, and how fast it is.
+
+**For ROS 2 users: [ROS 2 on Athrill](docs/ros2.md).** Look at the topics of that flight, change a node, and exchange it while
+the vehicle flies.
 
 Command-line options, memory maps, and core device parameters are described in the
 [configuration reference](docs/configuration.md).

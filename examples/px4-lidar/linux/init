@@ -5,8 +5,15 @@
 /bin/busybox --install -s
 mkdir -p /dev/shm; mount -t tmpfs tmpfs /dev/shm
 ifconfig lo 127.0.0.1 up multicast; ifconfig eth0 192.168.1.10 netmask 255.255.255.0 up
-route add -net 224.0.0.0 netmask 240.0.0.0 dev lo	# DDS stays inside this computer
-export HOME=/root PS1='athrill# ' PATH=/demo/bin:/bin:/sbin:/usr/bin:/usr/sbin
+ifconfig eth1 192.168.77.2 netmask 255.255.255.0 up
+route add -net 224.0.0.0 netmask 240.0.0.0 dev eth1	# DDS: to the host, too
+# The nodes of swap-node.sh, when the disk has a file system (ext4): they come before those of the image
+if dd if=/dev/vda bs=2 skip=540 count=1 2> /dev/null | od -An -tx1 | grep -q '53 ef'; then
+	mkdir -p /nodes /dev/pts /run/sshd /etc; mount -t ext4 /dev/vda /nodes; mount -t devpts devpts /dev/pts
+	printf 'root:x:0:0:root:/root:/bin/sh\nsshd:x:100:65534::/run/sshd:/bin/false\n' > /etc/passwd
+	/usr/sbin/sshd -f /nodes/ssh/sshd_config -E /tmp/sshd.txt
+fi
+export HOME=/root PS1='athrill# ' PATH=/nodes/bin:/demo/bin:/bin:/sbin:/usr/bin:/usr/sbin
 export LD_LIBRARY_PATH=/demo/lib:/opt/ros/jazzy/lib AMENT_PREFIX_PATH=/demo:/opt/ros/jazzy
 cd /root
 exec setsid -c sh

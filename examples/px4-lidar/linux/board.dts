@@ -62,4 +62,19 @@
 		local-mac-address = [02 00 00 00 00 02];
 		value-source = <&lidar>;
 	};
+	/* a second card for the computer that Athrill runs on: DEVICE_CONFIG_ETHERNET_TCP_PORT */
+	ethernet@a000200 {
+		compatible = "virtio,mmio";
+		reg = <0 0xa000200 0 0x200>;
+		interrupts = <0 17 4>;
+		local-mac-address = [02 00 00 00 00 03];
+		athrill,link-always-up;
+	};
+	/* the disk with the nodes of swap-node.sh: DEVICE_CONFIG_DISK_nodes */
+	disk@a000400 {
+		compatible = "athrill,virtio-block", "virtio,mmio";
+		reg = <0 0xa000400 0 0x200>;
+		interrupts = <0 18 4>;
+		athrill,disk = "nodes";
+	};
 };

@@ -1,7 +1,7 @@
 # The versions of docs/px4-lidar-demo.md: name, URL, commit. athrill is the checkout this file is in.
-athrill-device https://github.com/hakoniwalab/athrill-device.git a34c37875a81ed2beee72cd72261a37aef8826ad
-athrill-target-stm32 https://github.com/hakoniwalab/athrill-target-stm32.git c2cb88ba3fba90f7253ab2584c46be3b71303188
-athrill-target-armv8a https://github.com/hakoniwalab/athrill-target-armv8a.git c95b44c582b940d2d9b94b23f70ba092126033d2
+athrill-device https://github.com/hakoniwalab/athrill-device.git e8f0ee8d41c8e32255f88c5f36729cf1156f7276
+athrill-target-stm32 https://github.com/hakoniwalab/athrill-target-stm32.git 83cf17f1477fbf84de55688fef33f7f77201ee83
+athrill-target-armv8a https://github.com/hakoniwalab/athrill-target-armv8a.git 818465c1351e4ad5ab2cc8ef74217259643ce267
 athrill-arm-common https://github.com/hakoniwalab/athrill-arm-common.git 1225e7d270e16dab9670965c62f49321e17a3b3e
 sljit https://github.com/zherczeg/sljit.git 23d64b71b8f5fa51d774a01459770f7e1b68d371
 hakoniwa-sensor-adapter https://github.com/hakoniwalab/hakoniwa-sensor-adapter.git f91c1bc2e33c0e8328654413ab89adcc214e49b7
