@@ -20,6 +20,8 @@
  *      instruction with its pc and clock, as the interpreter does.
  *   7. the cache: hits, stale generations, keys, full-cache flush, stats.
  *   8. invalid descriptions are refused (no code, an error message).
+ *   9. links under change: random blocks whose links are made, moved and
+ *      taken away, also while they run, follow a table of the links.
  */
 #include "athrill_jit.h"
 #include <stddef.h>
@@ -28,7 +30,15 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
+#include <pthread.h>
 #include <unistd.h>
+#endif
+
+/* where linked exits must be direct branches (see athrill_jit.c) */
+#if defined(__APPLE__) && defined(__aarch64__) && (!defined(ATHRILL_JIT_DIRECT_LINKS) || ATHRILL_JIT_DIRECT_LINKS)
+#define EXPECT_DIRECT_LINKS 1
+#else
+#define EXPECT_DIRECT_LINKS 0
 #endif
 
 static int failures;
@@ -1756,6 +1766,260 @@ static void test_invalid(void)
 	CHECK(athrill_jit_builder_finish(b) == NULL, "invalid: width 3 refused");
 }
 
+/*
+ * Links under change: random blocks with three linkable exits each, against a
+ * table of what is linked to what. Links are made, moved and taken away
+ * between runs and from a C call inside a running block; blocks are freed and
+ * made again. Every step must go where the table says.
+ */
+#define NET_BLOCKS	24U
+#define NET_EXITS	3U
+#define NET_STEPS	64U
+
+struct NetTag;
+typedef struct {
+	struct NetTag *net;
+	uint32 id;
+	AthrillJitCode *code;
+	AthrillJitChainSlot *slot[NET_EXITS];
+	sint32 to[NET_EXITS];	/* the block it is linked to; -1: none */
+	std_bool to_near[NET_EXITS];
+} NetBlock;
+
+typedef struct NetTag {
+	uint64 choice;		/* the exit the block takes; NET_EXITS: its plain end */
+	uint64 slot;		/* slot_out */
+	uint64 entries;		/* counted by the chain entry, not by the near one */
+	/* not seen by the code */
+	AthrillJitState *state;
+	NetBlock block[NET_BLOCKS];
+	uint64 rng;
+	std_bool probing;
+	sint32 expected;	/* the block that must run next; -1: none, the run ends */
+	uint64 expected_entries;
+	uint32 last;
+	uint32 steps;
+	uint32 links;
+	uint32 wrong;
+	uint64 total_steps;
+	uint64 direct;
+	uint64 through_slot;
+} Net;
+
+static uint32 net_rnd(Net *net, uint32 n)
+{
+	net->rng ^= net->rng << 13;
+	net->rng ^= net->rng >> 7;
+	net->rng ^= net->rng << 17;
+	return (uint32)((net->rng >> 20) % n);
+}
+
+static void net_unlink_all(Net *net)
+{
+	uint32 i, k;
+
+	athrill_jit_state_unlink_all(net->state);
+	for (i = 0U; i < NET_BLOCKS; i++) {
+		for (k = 0U; k < NET_EXITS; k++) {
+			net->block[i].to[k] = -1;
+		}
+	}
+	net->links = 0U;
+}
+
+static void net_link(Net *net, uint32 from, uint32 k, uint32 to, std_bool use_near)
+{
+	NetBlock *f = &net->block[from];
+
+	if (use_near) {
+		athrill_jit_chain_link_near(f->slot[k], net->block[to].code);
+	} else {
+		athrill_jit_chain_link(f->slot[k], net->block[to].code);
+	}
+	net->links += (f->to[k] < 0) ? 1U : 0U;
+	f->to[k] = (sint32)to;
+	f->to_near[k] = use_near;
+	if (athrill_jit_chain_is_direct(f->slot[k])) {
+		net->direct++;
+	} else {
+		net->through_slot++;
+	}
+}
+
+/* a block has started: is it the one? Then say which exit it takes, and where that must go. */
+static int net_step(void *core_v, void *ctx, const void *arg)
+{
+	const NetBlock *me = (const NetBlock *)arg;
+	Net *net = me->net;
+	uint32 r;
+
+	if (net->probing) {
+		return 0;
+	}
+	if ((net->expected != (sint32)me->id) || (net->entries != net->expected_entries)) {
+		net->wrong++;
+		net->choice = NET_EXITS;
+		net->expected = -1;
+		return 0;
+	}
+	r = net_rnd(net, 512U);
+	if (r == 0U) {
+		net_unlink_all(net);
+	} else if (r < 80U) {
+		/* often this block's own exit: the code that is running */
+		net_link(net, (r < 50U) ? me->id : net_rnd(net, NET_BLOCKS), net_rnd(net, NET_EXITS),
+			 net_rnd(net, NET_BLOCKS), net_rnd(net, 2U) != 0U);
+	}
+	net->steps++;
+	net->total_steps++;
+	net->last = me->id;
+	net->choice = (net->steps >= NET_STEPS) ? NET_EXITS : net_rnd(net, NET_EXITS);
+	net->expected = (net->choice < NET_EXITS) ? me->to[net->choice] : -1;
+	if ((net->expected >= 0) && !me->to_near[net->choice]) {
+		net->expected_entries++;
+	}
+	return 0;
+}
+
+static void net_make(Net *net, uint32 id)
+{
+	NetBlock *me = &net->block[id];
+	AthrillJitBuilder *b = athrill_jit_builder_create_in(net->state);
+	AthrillJitOperand entries = athrill_jit_core(offsetof(Net, entries), 8);
+	uint32 i, k, filler = net_rnd(net, 400U);
+
+	athrill_jit_alu(b, ATHRILL_JIT_ADD, entries, entries, athrill_jit_imm(1));
+	athrill_jit_near_entry(b);
+	athrill_jit_count(b, 1U);
+	athrill_jit_call(b, net_step, me);
+	for (k = 0U; k < NET_EXITS; k++) {
+		AthrillJitLabel *other = athrill_jit_label_new(b);
+
+		athrill_jit_jump_if(b, ATHRILL_JIT_NE, athrill_jit_core(offsetof(Net, choice), 8), athrill_jit_imm(k), other);
+		athrill_jit_chain_exit(b, athrill_jit_core(offsetof(Net, slot), 8), id * NET_EXITS + k);
+		athrill_jit_label_place(b, other);
+	}
+	athrill_jit_exit(b);
+	for (i = 0U; i < filler; i++) {	/* never run: puts the blocks at different distances */
+		athrill_jit_count(b, 1U);
+	}
+	me->net = net;
+	me->id = id;
+	me->code = athrill_jit_builder_finish(b);
+	net->probing = TRUE;
+	for (k = 0U; (me->code != NULL) && (k < NET_EXITS); k++) {
+		me->to[k] = -1;
+		net->choice = k;
+		net->slot = 0U;
+		(void)athrill_jit_code_run(me->code, net, NULL);
+		me->slot[k] = (AthrillJitChainSlot *)(uintptr_t)net->slot;
+		if ((me->slot[k] == NULL) || (athrill_jit_chain_tag(me->slot[k]) != id * NET_EXITS + k) ||
+		    athrill_jit_chain_is_direct(me->slot[k])) {
+			net->wrong++;
+		}
+	}
+	net->probing = FALSE;
+}
+
+/* TRUE: no code could be made */
+static std_bool net_run(Net *net, uint64 seed, uint32 rounds)
+{
+	uint32 i, round;
+
+	memset(net, 0, sizeof(*net));
+	net->rng = seed;
+	net->state = athrill_jit_state_create();
+	if (net->state == NULL) {
+		return TRUE;
+	}
+	for (i = 0U; i < NET_BLOCKS; i++) {
+		net_make(net, i);
+		if (net->block[i].code == NULL) {
+			return TRUE;
+		}
+	}
+	for (round = 0U; (round < rounds) && (net->wrong == 0U); round++) {
+		uint64 done;
+		uint32 first = net_rnd(net, NET_BLOCKS);
+
+		for (i = net_rnd(net, 24U); i > 0U; i--) {
+			net_link(net, net_rnd(net, NET_BLOCKS), net_rnd(net, NET_EXITS), net_rnd(net, NET_BLOCKS), net_rnd(net, 2U) != 0U);
+		}
+		if (net_rnd(net, 64U) == 0U) {	/* a block goes: no link is left */
+			uint32 gone = net_rnd(net, NET_BLOCKS);
+
+			athrill_jit_code_free(net->block[gone].code);
+			net->block[gone].code = NULL;
+			net_unlink_all(net);
+			net_make(net, gone);
+			if (net->block[gone].code == NULL) {
+				return TRUE;
+			}
+		}
+		net->expected = (sint32)first;
+		net->expected_entries = net->entries + 1U;
+		net->steps = 0U;
+		net->slot = 0U;
+		done = athrill_jit_code_run(net->block[first].code, net, NULL);
+		if ((net->expected != -1) || (done != net->steps) || (net->links != athrill_jit_state_links(net->state)) ||
+		    (net->slot != ((net->choice < NET_EXITS) ? (uint64)(uintptr_t)net->block[net->last].slot[net->choice] : 0U))) {
+			net->wrong++;
+		}
+	}
+	for (i = 0U; i < NET_BLOCKS; i++) {
+		athrill_jit_code_free(net->block[i].code);
+	}
+	athrill_jit_state_destroy(net->state);
+	return FALSE;
+}
+
+#define NET_ROUNDS 20000U
+static Net nets[4];
+
+static void net_check(const Net *net, std_bool failed, const char *what)
+{
+	CHECK(!failed && (net->wrong == 0U) && (net->total_steps > 10U * NET_ROUNDS),
+	      "links under change, %s: %u wrong, %llu steps", what, net->wrong, (unsigned long long)net->total_steps);
+#if EXPECT_DIRECT_LINKS
+	CHECK(net->direct > NET_ROUNDS, "links under change, %s: only %llu direct", what, (unsigned long long)net->direct);
+#ifdef ATHRILL_JIT_DIRECT_REACH
+	CHECK(net->through_slot > NET_ROUNDS, "links under change, %s: only %llu too far", what, (unsigned long long)net->through_slot);
+#else
+	CHECK(net->through_slot == 0U, "links under change, %s: %llu too far", what, (unsigned long long)net->through_slot);
+#endif
+#else
+	CHECK(net->direct == 0U, "links under change, %s: %llu direct", what, (unsigned long long)net->direct);
+#endif
+}
+
+#ifndef _WIN32
+static void *net_thread(void *arg)
+{
+	Net *net = (Net *)arg;
+
+	return net_run(net, 0x9E3779B97F4A7C15ULL * (uint64)(net - nets + 1), NET_ROUNDS) ? arg : NULL;
+}
+#endif
+
+static void test_links_under_change(void)
+{
+	net_check(&nets[0], net_run(&nets[0], 0x2545F4914F6CDD1DULL, NET_ROUNDS), "alone");
+#ifndef _WIN32
+	/* four machines in their own threads: code pages change for one thread at a time */
+	pthread_t thread[4];
+	void *failed;
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		CHECK(pthread_create(&thread[i], NULL, net_thread, &nets[i]) == 0, "links under change: no thread");
+	}
+	for (i = 0; i < 4; i++) {
+		(void)pthread_join(thread[i], &failed);
+		net_check(&nets[i], failed != NULL, "in threads");
+	}
+#endif
+}
+
 int main(void)
 {
 #ifndef _WIN32
@@ -1774,6 +2038,9 @@ int main(void)
 	test_domains();
 	test_look_up();
 	test_chain_near();
+	test_links_under_change();
+	printf("  links under change: %llu direct, %llu through the slot\n",
+	       (unsigned long long)nets[0].direct, (unsigned long long)nets[0].through_slot);
 	test_conditions();
 	test_set_if();
 	test_exit_if();

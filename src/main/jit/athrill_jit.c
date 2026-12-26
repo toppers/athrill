@@ -21,6 +21,28 @@
 #include <pthread.h>
 #endif
 
+/*
+ * Direct links: a linked exit is one branch instruction instead of a jump
+ * through its slot, which the host predicts badly. It changes code that may
+ * be running, so it is on only where that is written and tested.
+ */
+#ifndef ATHRILL_JIT_DIRECT_LINKS
+#if defined(__APPLE__) && defined(__aarch64__)
+#define ATHRILL_JIT_DIRECT_LINKS 1
+#else
+#define ATHRILL_JIT_DIRECT_LINKS 0
+#endif
+#endif
+#if ATHRILL_JIT_DIRECT_LINKS
+#if !defined(__APPLE__) || !defined(__aarch64__)
+#error "ATHRILL_JIT_DIRECT_LINKS: only macOS on arm64"
+#endif
+#include <libkern/OSCacheControl.h>
+#ifndef ATHRILL_JIT_DIRECT_REACH	/* the tests make it small */
+#define ATHRILL_JIT_DIRECT_REACH (INT64_C(1) << 27)	/* B: +-128 MB */
+#endif
+#endif
+
 #define JIT_REG_CORE	SLJIT_S0
 #define JIT_REG_CTX	SLJIT_S1
 #define JIT_REG_DONE	SLJIT_S2
@@ -44,6 +66,9 @@ struct AthrillJitChainSlot {
 	AthrillJitChainSlot *next_linked;
 	std_bool linked;
 	AthrillJitState *state;
+#if ATHRILL_JIT_DIRECT_LINKS
+	uint32 *site;	/* the exit's first instruction: a NOP, or a branch to the linked block */
+#endif
 };
 
 /* A block's chain slots, allocated with the builder (their addresses are emitted). */
@@ -61,6 +86,9 @@ struct AthrillJitBuilder {
 	struct sljit_label *near_entry;	/* NULL: the chain entry */
 	AthrillJitChainSlot *slots;
 	struct sljit_label *stub_labels[JIT_CHAIN_SLOTS_MAX];
+#if ATHRILL_JIT_DIRECT_LINKS
+	struct sljit_label *site_labels[JIT_CHAIN_SLOTS_MAX];
+#endif
 	uint32 slot_num;
 };
 
@@ -999,6 +1027,46 @@ static std_bool labels_complete(AthrillJitBuilder *b)
 
 /* ---- chaining ---- */
 
+#if ATHRILL_JIT_DIRECT_LINKS
+/*
+ * The site holds a NOP (the exit goes on to the jump through the slot) or a B
+ * to the linked block. Arm lets a processor run an instruction while it is
+ * changed between these two: it sees the old one or the new one.
+ */
+#define HOST_NOP	0xd503201fU
+#define HOST_B		0x14000000U
+#define HOST_B_OFFSET	0x03ffffffU
+
+/* Code pages are writable or executable, per thread: every change is between these two. */
+static void sites_writable(void)
+{
+	pthread_jit_write_protect_np(0);
+}
+
+static void sites_executable(void)
+{
+	pthread_jit_write_protect_np(1);
+}
+
+static void site_write(AthrillJitChainSlot *slot, uint32 insn)
+{
+	if (*slot->site != insn) {
+		*slot->site = insn;
+		sys_icache_invalidate(slot->site, sizeof(insn));
+	}
+}
+
+static uint32 site_branch(const AthrillJitChainSlot *slot, const void *entry)
+{
+	sint64 distance = (sint64)((intptr_t)entry - (intptr_t)slot->site);
+
+	if ((distance >= ATHRILL_JIT_DIRECT_REACH) || (distance < -ATHRILL_JIT_DIRECT_REACH)) {
+		return HOST_NOP;	/* too far: through the slot */
+	}
+	return HOST_B | ((uint32)((uint64)distance >> 2) & HOST_B_OFFSET);
+}
+#endif
+
 void athrill_jit_chain_exit(AthrillJitBuilder *b, AthrillJitOperand slot_out, uint64 tag)
 {
 	AthrillJitChainSlot *slot;
@@ -1024,6 +1092,10 @@ void athrill_jit_chain_exit(AthrillJitBuilder *b, AthrillJitOperand slot_out, ui
 	slot = &b->slots[b->slot_num];
 	slot->tag = tag;
 	slot->state = b->state;
+#if ATHRILL_JIT_DIRECT_LINKS
+	b->site_labels[b->slot_num] = sljit_emit_label(b->c);
+	sljit_emit_op0(b->c, SLJIT_NOP);
+#endif
 	/* jump through the slot */
 	sljit_emit_ijump(b->c, SLJIT_JUMP, SLJIT_MEM0(), (sljit_sw)(uintptr_t)&slot->target);
 	/* the stub: unlinked, report the slot and exit (only reached through the slot) */
@@ -1052,6 +1124,11 @@ static void link_slot(AthrillJitChainSlot *slot, const AthrillJitCode *next, voi
 	AthrillJitState *state = next->state;
 
 	slot->target = entry;
+#if ATHRILL_JIT_DIRECT_LINKS
+	sites_writable();
+	site_write(slot, site_branch(slot, entry));
+	sites_executable();
+#endif
 	if (!slot->linked) {
 		slot->linked = TRUE;
 		slot->next_linked = state->linked_slots;
@@ -1086,6 +1163,15 @@ void athrill_jit_state_unlink_all(AthrillJitState *state)
 	AthrillJitChainSlot *slot = state->linked_slots;
 	AthrillJitChainSlot *next;
 
+#if ATHRILL_JIT_DIRECT_LINKS
+	if (slot != NULL) {
+		sites_writable();
+		for (next = slot; next != NULL; next = next->next_linked) {
+			site_write(next, HOST_NOP);
+		}
+		sites_executable();
+	}
+#endif
 	while (slot != NULL) {
 		next = slot->next_linked;
 		slot->target = slot->stub;
@@ -1098,6 +1184,16 @@ void athrill_jit_state_unlink_all(AthrillJitState *state)
 	if (state->indirect_used != 0U) {
 		indirect_clear(state);
 	}
+}
+
+std_bool athrill_jit_chain_is_direct(const AthrillJitChainSlot *slot)
+{
+#if ATHRILL_JIT_DIRECT_LINKS
+	return *slot->site != HOST_NOP;
+#else
+	(void)slot;
+	return FALSE;
+#endif
 }
 
 uint32 athrill_jit_chain_links(void)
@@ -1224,6 +1320,9 @@ AthrillJitCode *athrill_jit_builder_finish(AthrillJitBuilder *b)
 	for (i = 0U; i < b->slot_num; i++) {
 		code->slots[i].stub = (void *)sljit_get_label_addr(b->stub_labels[i]);
 		code->slots[i].target = code->slots[i].stub;
+#if ATHRILL_JIT_DIRECT_LINKS
+		code->slots[i].site = (uint32 *)sljit_get_label_addr(b->site_labels[i]);
+#endif
 	}
 	b->slots = NULL;	/* now the code's */
 	athrill_jit_builder_abort(b);

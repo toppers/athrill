@@ -272,6 +272,11 @@ void athrill_jit_near_entry(AthrillJitBuilder *b);
 void athrill_jit_chain_link_near(AthrillJitChainSlot *slot, const AthrillJitCode *next);
 void athrill_jit_chain_unlink_all(void);
 void athrill_jit_state_unlink_all(AthrillJitState *state);
+/*
+ * Whether the exit branches straight to its block instead of through its slot
+ * (macOS on arm64, unless the block is too far). For tests: both do the same.
+ */
+std_bool athrill_jit_chain_is_direct(const AthrillJitChainSlot *slot);
 
 /*
  * Indirect chaining, for an exit whose next pc is only known at run time
