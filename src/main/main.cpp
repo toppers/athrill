@@ -188,12 +188,16 @@ int main(int argc, const char *argv[])
 		std::cout << ' ' << std::left << std::setw(30) << "--disable-conductor" << std::right << " : use an external Hakoniwa conductor.\n";
 		std::cout << ' ' << std::left << std::setw(30) << "--real-sleep-msec <msec>" << std::right << " : sleep <msec> of wall-clock time after every <msec> of simulated time (default: no sleep).\n";
 		if (machine_groups_supported()) {
-#ifdef _WIN32
-			std::cout << "Usage:athrill3 --machine <options> [--machine <options> ...] (optional --console stdio, --console-log <file>, --log <file> per group)\n";
-#else
-			std::cout << "Usage:athrill3 [--console-port <port>] --machine <options> [--machine <options> ...] (optional --console stdio|tcp, --console-log <file>, --log <file> per group)\n";
-			std::cout << "Usage:athrill3 [--max-delay-usec <usec>] --machine [--cpu <module>] <options> [--machine ...] (machines of other CPUs with one time, docs/multi-instance.md)\n";
+			std::cout << "Usage:athrill3 [--max-delay-usec <usec>] "
+#ifndef _WIN32
+				"[--console-port <port>] "
 #endif
+				"--machine [--cpu <module>] <options> [--machine ...]\n"
+				"  Per machine: "
+#ifndef _WIN32
+				"[--console stdio|tcp] "
+#endif
+				"[--console-log <file>] [--log <file>] (see docs/multi-instance.md)\n";
 		}
 		return 0;
 	}

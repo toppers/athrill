@@ -22,23 +22,73 @@ AthrillCpuMachine *create(int argc, const char *const argv[], uint32_t index, in
 	machine->index = index;
 	words.insert(words.end(), argv, argv + argc);
 	*exit_status = 1;
-	if (!machine->group.parse(static_cast<int>(words.size()), words.data(), index)) {
+	if (!machine->group.parse(static_cast<int>(words.size()), words.data(), index)
+		|| !machine->group.open_outputs(index)) {
 		return nullptr;
 	}
-	if (machine->group.console_mode == CONSOLE_TCP) {
-		std::fprintf(stderr, "ERROR: machine group %u: --console tcp is not available here\n", index);
-		return nullptr;
-	}
-	if (!machine->group.open_outputs(index)) {
-		return nullptr;
-	}
-	*exit_status = machine->group.create(index);
-	return (*exit_status == 0) ? machine.release() : nullptr;
+	return machine.release();
 }
 
-int uses_keyboard(const AthrillCpuMachine *machine)
+int load(AthrillCpuMachine *machine)
 {
-	return machine->group.console_mode == CONSOLE_STDIO;
+	return machine->group.create(machine->index);
+}
+
+AthrillConsoleMode console_mode(const AthrillCpuMachine *machine)
+{
+	switch (machine->group.console_mode) {
+	case CONSOLE_STDIO:
+		return ATHRILL_CONSOLE_STDIO;
+	case CONSOLE_TCP:
+		return ATHRILL_CONSOLE_TCP;
+	default:
+		return ATHRILL_CONSOLE_DEFAULT;
+	}
+}
+
+#ifndef _WIN32
+ConsoleEndpoint &endpoint(void *instance)
+{
+	return *static_cast<ConsoleEndpoint *>(instance);
+}
+
+AthrillConsoleAttachResult attach(void *instance)
+{
+	switch (endpoint(instance).attach()) {
+	case ConsoleEndpoint::AttachResult::ok:
+		return ATHRILL_CONSOLE_OK;
+	case ConsoleEndpoint::AttachResult::busy:
+		return ATHRILL_CONSOLE_BUSY;
+	case ConsoleEndpoint::AttachResult::stopped:
+		return ATHRILL_CONSOLE_STOPPED;
+	}
+	return ATHRILL_CONSOLE_STOPPED;
+}
+
+const AthrillConsoleOps console_ops = {
+	attach,
+	[](void *instance) { endpoint(instance).detach(); },
+	[](void *instance) -> uint8_t { return endpoint(instance).stopped(); },
+	[](void *instance) -> uint8_t { return endpoint(instance).has_output(); },
+	[](void *instance, uint8_t *data, size_t size) { return endpoint(instance).copy_output(data, size); },
+	[](void *instance, size_t size) { endpoint(instance).consume_output(size); },
+	[](void *instance) { return endpoint(instance).input_capacity(); },
+	[](void *instance, const uint8_t *data, uint32_t size) { endpoint(instance).client_input(data, size); },
+};
+#endif
+
+const AthrillConsoleOps *enable_console(AthrillCpuMachine *machine, void **instance)
+{
+#ifdef _WIN32
+	(void)machine;
+	*instance = nullptr;
+	return nullptr;
+#else
+	auto &group = machine->group;
+	group.machine->enable_console_endpoint(group.console_mode != CONSOLE_STDIO);
+	*instance = group.machine->console_endpoint();
+	return &console_ops;
+#endif
 }
 
 void set_time_gate(AthrillCpuMachine *machine, AthrillTimeGate gate, void *context)
@@ -85,7 +135,9 @@ const AthrillCpuModule module = {
 	ATHRILL_TARGET_VERSION,
 	ATHRILL_ADDRESS_WIDTH,
 	create,
-	uses_keyboard,
+	console_mode,
+	load,
+	enable_console,
 	set_time_gate,
 	set_device_bus,
 	start,
@@ -95,7 +147,11 @@ const AthrillCpuModule module = {
 };
 }
 
-extern "C" __attribute__((visibility("default"))) const AthrillCpuModule *athrill_cpu_module(void)
+extern "C"
+#ifndef _WIN32
+__attribute__((visibility("default")))
+#endif
+const AthrillCpuModule *athrill_cpu_module(void)
 {
 	return &module;
 }

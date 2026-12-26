@@ -33,30 +33,39 @@ build-stm32/athrill3 \
     --console-log linux/console.txt linux/linux.elf
 ```
 
-A machine without `--cpu` has the CPU of `athrill3` itself. Which `athrill3` starts them does not matter.
+A machine without `--cpu` has the CPU of `athrill3` itself. All machines run through the same CPU module interface.
+On Windows the machines use the CPU of `athrill3` itself.
 
 | Options | CPUs | Time |
 |---|---|---|
-| only `--machine` | the same for all | the machines do not wait for each other, as before |
+| none of the options below | the same for all | the machines do not wait for each other |
 | `--cpu <module>` in a machine's group | any | shared, 1 ms |
 | `--max-delay-usec <usec>` before the first `--machine` | any | shared, with this delay; 0: they do not wait |
+| `--time <module>` before the first `--machine` | any | shared by the time module, 1 ms |
 | `--device-bus <module> --bus-config <json>` before the first `--machine` | any | shared, 1 ms |
+| `--bus <name>=<other>` in a machine's group, with `--device-bus` | any | shared, 1 ms |
 | `--physics <module>` before the first `--machine` | any | shared, 1 ms |
+| `--physics-cycle-usec <usec>` with `--physics` | any | shared, 1 ms |
+
+With any of these options, `--max-delay-usec` sets the delay for all machines. The default is 1000 us.
 
 - Every machine runs in a thread of its own. One that ends leaves the others running.
 - If one machine cannot be created, none runs.
 - Without `-t` a machine runs until Ctrl+C, which stops all; the exit status is then 0. Else it is the first
   status of the machines that is not 0, in their order.
-- All consoles are shown on standard output, mixed. `--console-log <file>` has one machine's alone. One machine may
-  use the keyboard, with `--console stdio`.
-- `--console tcp` and `--console-port` work with the options of the table's first line only.
+- By default the consoles share standard output. `--console-log <file>` records one machine's console.
+- On POSIX, one machine may use the keyboard with `--console stdio`. With `--console-port <port>` or
+  `--console-port=<port>` before the first `--machine`, every console is reachable over TCP. Use `--console tcp`
+  for a machine that should keep its output for the client. It requires `--console-port`.
+- The TCP console works with all the options above. `--console-port` alone leaves the machines running freely.
+  See [console-input.md](console-input.md#several-machines-in-one-process) for how to connect.
 - There is one working directory: files that a configuration names without a directory are looked for there, for all
   machines.
 - The machine index that devices see (`ATHRILL_MACHINE_INDEX`) counts from 0 for each kind of CPU.
 
 ## Connect machines
 
-No device uses this yet. `athrill-device-bus` carries what the devices of different machines send to each other. It is a
+The UARTs of STM32 and Arm use `athrill-device-bus` to send data between machines. It is a
 library that athrill-device builds, and its document tells how to define the buses
 ([device-bus.md](https://github.com/hakoniwalab/athrill-device/blob/main/docs/device-bus.md)):
 
@@ -94,7 +103,7 @@ athrill3 --physics libhako_sensor_device_gz.dylib --physics-cycle-usec 1000 \
 athrill-conductor        the time: how far each machine may run
 AthrillMachine x N       stm32, armv8a, ...          each in a thread, behind the interface of a CPU module
 athrill-device           device models
-External Physical Interface                          (planned)
+External Physical Interface                          in athrill-device
 Gazebo | Robot Runtime | Hakoniwa Drone
 ```
 
@@ -107,10 +116,10 @@ Principles
 |---|---|
 | Machines of different CPUs | built |
 | Shared time | built |
-| Types for time and clocks | in the new code; the rest follows (#122) |
-| One way to run several machines instead of two | planned (#123) |
-| External Physical Interface | planned (hakoniwalab/athrill-device#224) |
-| Connections between machines | athrill3's side is built; the devices follow (hakoniwalab/athrill-device#227) |
+| Types for time and clocks | built |
+| One way to run several machines | built |
+| External Physical Interface | built in athrill-device |
+| Connections between machines | built for STM32 and Arm UARTs |
 
 The whole plan is #119.
 
@@ -118,10 +127,10 @@ The whole plan is #119.
 
 The core is built for one address width (`ATHRILL_ADDRESS_WIDTH`), and each target gives it types and functions of the
 same names. So two targets cannot be linked into one program. A CPU module is a shared library with a target and its own
-copy of the core, and shows one symbol only. `athrill3` gets a table of functions from it: create, start, run, stop,
-destroy ([athrill_cpu_module.h](../src/inc/athrill_cpu_module.h)). Nothing in it depends on the address width. The CPU
+copy of the core, and shows one symbol only. `athrill3` gets a table of functions from it: create, load, start, run,
+stop, destroy ([athrill_cpu_module.h](../src/inc/athrill_cpu_module.h)). Nothing in it depends on the address width. The CPU
 of `athrill3` itself has the same table, without a library. Behind the table is an `AthrillMachine`, so nothing is added
-where instructions run.
+where instructions run. With `--console-port`, the server in `athrill3` uses a second table to reach each console.
 
 A target takes part when it supports several machines (`ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE`) and calls
 `athrill_add_cpu_module()` of `cmake/AthrillCore.cmake`.
@@ -190,7 +199,7 @@ the conductor.
 
 ```text
 machines            athrill3 and its conductor         buses
-create, start       set_device_bus() before start
+create, load, start set_device_bus() before start
 make their devices  -------------------------------->  open(): a port for each device
                     all have started ---------------->  ready()
 run a window        ------------- send -------------->  kept for each port
@@ -215,18 +224,14 @@ stay between a machine's device and the world, in that library.
 ```text
 machines            athrill3 and its conductor         world
                     open() ------------------------->  the devices no longer take it on
-create, start       make the vehicle  -------------->
+create, load, start make the vehicle  -------------->
                     ready(), work(0) --------------->  the first cycle
 run a cycle         read its sensors, command ------>
 reach its end, wait
                     all have come: work(boundary) -->  the next cycle, with the commands of now
 ```
 
-## Not there yet
-
-- No device opens a port on a bus yet. A connection between machines goes through the devices that connect separate
-  processes, and does not repeat exactly.
-- Each simulator is connected in its own way.
+In athrill-device, Gazebo, Hakoniwa Drone and Robot Runtime all use the External Physical Interface.
 
 # Test
 

@@ -10,6 +10,12 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #include "athrill_cpu_module.h"
 #include "athrill_version.h"
 #include "machine_modules.h"
@@ -26,6 +32,8 @@ struct AthrillCpuMachine {
 	const AthrillDeviceBusOps *ops = nullptr;
 	AthrillDeviceBus *buses = nullptr;
 	AthrillDeviceBusPort *port = nullptr;
+	bool tcp = false;
+	uint8_t output = 0;
 };
 
 namespace {
@@ -33,6 +41,7 @@ constexpr uint64_t US = 1000;
 constexpr uint64_t LENGTH = 174 * US;
 int failures = 0;
 unsigned shake = 0;
+unsigned gates = 0;
 std::string records[4];		// what each machine received
 std::atomic<unsigned> opened_again{0};
 
@@ -48,6 +57,10 @@ AthrillCpuMachine *create(int argc, const char *const argv[], uint32_t index, in
 	int i = 0;
 
 	machine->index = index;
+	if (argc == 5 && std::strcmp(argv[0], "--console") == 0 && std::strcmp(argv[1], "tcp") == 0) {
+		machine->tcp = true;
+		i += 2;
+	}
 	if (argc == 4 && std::strcmp(argv[0], "again") == 0) {
 		machine->again = true;
 		i++;
@@ -58,10 +71,40 @@ AthrillCpuMachine *create(int argc, const char *const argv[], uint32_t index, in
 	return machine;
 }
 
-int uses_keyboard(const AthrillCpuMachine *) { return 0; }
+AthrillConsoleMode console_mode(const AthrillCpuMachine *machine)
+{
+	return machine->tcp ? ATHRILL_CONSOLE_TCP : ATHRILL_CONSOLE_DEFAULT;
+}
+
+// Echo one byte at a time. Only the server's thread uses this byte.
+const AthrillConsoleOps *enable_console(AthrillCpuMachine *machine, void **instance)
+{
+	static const AthrillConsoleOps ops = {
+		[](void *) { return ATHRILL_CONSOLE_OK; },
+		[](void *) {},
+		[](void *) -> uint8_t { return 0; },
+		[](void *p) -> uint8_t { return *static_cast<uint8_t *>(p) != 0; },
+		[](void *p, uint8_t *data, size_t) -> size_t {
+			*data = *static_cast<uint8_t *>(p);
+			return *data != 0 ? 1 : 0;
+		},
+		[](void *p, size_t) { *static_cast<uint8_t *>(p) = 0; },
+		[](void *p) -> uint32_t { return *static_cast<uint8_t *>(p) == 0 ? 1 : 0; },
+		[](void *p, const uint8_t *data, uint32_t) { *static_cast<uint8_t *>(p) = *data; },
+	};
+	*instance = &machine->output;
+	if (!machine->tcp) {
+		// A client that reaches the wrong machine gets a different byte.
+		machine->output = '!';
+	}
+	return &ops;
+}
+
+int load(AthrillCpuMachine *) { return 0; }
 
 void set_time_gate(AthrillCpuMachine *machine, AthrillTimeGate gate, void *context)
 {
+	gates++;
 	machine->gate = gate;
 	machine->context = context;
 }
@@ -111,8 +154,38 @@ void live(AthrillCpuMachine &machine, uint64_t now)
 	}
 }
 
+#ifndef _WIN32
+// The server must already be listening when the machine starts to run.
+int check_console(uint16_t port)
+{
+	const int fd = socket(AF_INET, SOCK_STREAM, 0);
+	if (fd < 0) {
+		return 1;
+	}
+	sockaddr_in address{};
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	address.sin_port = htons(port);
+	const timeval timeout{3, 0};
+	const char request[] = "machine 1\nx";
+	char reply[4];
+	const bool ok = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0
+		&& connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0
+		&& send(fd, request, sizeof(request) - 1, 0) == sizeof(request) - 1
+		&& recv(fd, reply, sizeof(reply), MSG_WAITALL) == sizeof(reply)
+		&& std::memcmp(reply, "ok\nx", sizeof(reply)) == 0;
+	close(fd);
+	return ok ? 0 : 1;
+}
+#endif
+
 int run(AthrillCpuMachine *machine)
 {
+#ifndef _WIN32
+	if (machine->tcp) {
+		return check_console(static_cast<uint16_t>(machine->period));
+	}
+#endif
 	std::mt19937 random(shake * 10U + machine->index);
 	uint64_t allowed = (machine->gate != nullptr) ? 0U : UINT64_MAX;
 
@@ -138,7 +211,7 @@ void destroy(AthrillCpuMachine *machine) { delete machine; }
 
 const AthrillCpuModule module = {
 	ATHRILL_CPU_MODULE_MAGIC, ATHRILL_CPU_MODULE_ABI, ATHRILL_CORE_VERSION, "counter", "test", 32,
-	create, uses_keyboard, set_time_gate, set_device_bus, start, run, request_stop, destroy,
+	create, console_mode, load, enable_console, set_time_gate, set_device_bus, start, run, request_stop, destroy,
 };
 
 const char *library;
@@ -148,6 +221,7 @@ int athrill3(std::vector<const char *> words, bool with_bus = true)
 {
 	std::vector<const char *> all{"athrill3"};
 
+	gates = 0;
 	if (with_bus) {
 		all.insert(all.end(), {"--device-bus", library, "--bus-config", CONFIG});
 	}
@@ -187,6 +261,8 @@ void test_two_lines()
 
 void test_few()
 {
+	check("plain machines have no time gate", athrill3({"--machine", "-", "10", "0", "--machine", "-", "10", "0"},
+		false) == 0 && gates == 0);
 	check("one machine alone", athrill3({"--machine", "first", "20000", "500"}) == 0 && records[0].empty());
 	check("machines without a port", athrill3({"--machine", "-", "20000", "0", "--machine", "-", "9000", "0"}) == 0);
 	check("without a bus", athrill3({"--max-delay-usec", "100", "--machine", "first", "20000", "500", "--machine",
@@ -194,6 +270,33 @@ void test_few()
 	check("without a common time", athrill3({"--max-delay-usec", "0", "--machine", "first", "200000", "500", "--machine",
 		"first", "200000", "0"}) == 0);
 }
+
+#ifndef _WIN32
+void test_console()
+{
+	const int fd = socket(AF_INET, SOCK_STREAM, 0);
+	sockaddr_in address{};
+	address.sin_family = AF_INET;
+	address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	socklen_t size = sizeof(address);
+	const bool bound = fd >= 0 && bind(fd, reinterpret_cast<sockaddr *>(&address), size) == 0
+		&& getsockname(fd, reinterpret_cast<sockaddr *>(&address), &size) == 0;
+	if (fd >= 0) {
+		close(fd);
+	}
+	if (!bound) {
+		std::perror("console test socket");
+		check("free console port", false);
+		return;
+	}
+	const std::string port = std::to_string(ntohs(address.sin_port));
+	check("TCP console without a time gate", athrill3({"--console-port", port.c_str(), "--machine", "-", "10", "0",
+		"--machine", "--console", "tcp", "-", "0", port.c_str()}, false) == 0 && gates == 0);
+	const std::string option = "--console-port=" + port;
+	check("TCP console with shared time", athrill3({"--max-delay-usec", "100", option.c_str(), "--machine", "-",
+		"10", "0", "--machine", "--console", "tcp", "-", "0", port.c_str()}, false) == 0 && gates == 2);
+}
+#endif
 
 void test_refused()
 {
@@ -240,6 +343,9 @@ int main(int argc, char *argv[])
 	std::fclose(file);
 	test_two_lines();
 	test_few();
+#ifndef _WIN32
+	test_console();
+#endif
 	test_refused();
 	std::remove(CONFIG);
 	std::printf("%d failures\n", failures);

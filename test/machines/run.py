@@ -255,7 +255,8 @@ def test_refusals(bench):
     bench.refused("a CPU of 0 MHz in the other machine", [*stm32, *bench.m_armv8a(settings=zero)[1]], "DEVICE_CPU_FREQ")
     bench.refused("no such time module", ["--time", "none.so", *stm32], "none.so")
     bench.refused("no such program", [*stm32, *armv8a[:-1], "none.elf"], "machine group 1")
-    bench.refused("--console tcp", [*stm32, *armv8a[:-1], "--console", "tcp", armv8a[-1]], "--console tcp is not available")
+    bench.refused("--console tcp", [*stm32, *armv8a[:-1], "--console", "tcp", armv8a[-1]],
+                  "--console tcp requires --console-port")
     bench.refused("two keyboards", [*stm32[:-1], "--console", "stdio", stm32[-1],
                                     *armv8a[:-1], "--console", "stdio", armv8a[-1]], "only one machine")
     bench.refused("the debugger", [*stm32, *armv8a[:-1], "-i", armv8a[-1]], "machine group 1")

@@ -1,6 +1,7 @@
 #ifndef ATHRILL_CPU_MODULE_H
 #define ATHRILL_CPU_MODULE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "athrill_device_bus.h"
@@ -21,10 +22,36 @@ extern "C" {
 
 #define ATHRILL_CPU_MODULE_MAGIC 0x4D435041U
 /* Counts up with every change of this file: host and module must have the same. */
-#define ATHRILL_CPU_MODULE_ABI 4U
+#define ATHRILL_CPU_MODULE_ABI 5U
 #define ATHRILL_CPU_MODULE_SYMBOL "athrill_cpu_module"
 
 typedef struct AthrillCpuMachine AthrillCpuMachine;
+
+typedef enum {
+	ATHRILL_CONSOLE_DEFAULT,
+	ATHRILL_CONSOLE_STDIO,
+	ATHRILL_CONSOLE_TCP
+} AthrillConsoleMode;
+
+typedef enum {
+	ATHRILL_CONSOLE_OK,
+	ATHRILL_CONSOLE_BUSY,
+	ATHRILL_CONSOLE_STOPPED
+} AthrillConsoleAttachResult;
+
+/* The server's thread calls these while the machine runs. Only one client may attach at a time. */
+typedef struct {
+	AthrillConsoleAttachResult (*attach)(void *instance);
+	void (*detach)(void *instance);
+	uint8_t (*stopped)(void *instance);
+	uint8_t (*has_output)(void *instance);
+	/* Copy up to size bytes. The server consumes only the bytes it sent. */
+	size_t (*copy_output)(void *instance, uint8_t *data, size_t size);
+	void (*consume_output)(void *instance, size_t size);
+	/* The server gives the machine at most this many bytes at a time. */
+	uint32_t (*input_capacity)(void *instance);
+	void (*client_input)(void *instance, const uint8_t *data, uint32_t size);
+} AthrillConsoleOps;
 
 /*
  * Called by the machine's thread when it has reached the time it was allowed, first at 0. Returns the time up to
@@ -41,16 +68,28 @@ typedef struct {
 	uint32_t address_width;		/* 32 or 64 */
 
 	/*
-	 * Creates a machine. args are the words of its group without "--machine", index is its number on the
-	 * command line, for messages. NULL: it said why on stderr, and *exit_status is the status to end with.
-	 * create, start and destroy are called by one thread, one after the other.
+	 * Creates a machine from its options and opens its output files. It loads nothing yet: a wrong option of
+	 * any machine is found first.
+	 * args are the words of its group without "--machine", index is its number on the command line, for messages.
+	 * NULL: it said why on stderr, and *exit_status is the status to end with.
+	 * create, load, start and destroy are called by one thread, one after the other.
 	 */
 	AthrillCpuMachine *(*create)(int argc, const char *const argv[], uint32_t index, int *exit_status);
-	/* Whether the machine takes the terminal's keyboard: at most one of all may. */
-	int (*uses_keyboard)(const AthrillCpuMachine *machine);
-	/* Before start. Without it the machine runs freely. */
+	/* After create. At most one machine may take the terminal's keyboard (STDIO). */
+	AthrillConsoleMode (*console_mode)(const AthrillCpuMachine *machine);
+	/* After create: loads the program and the devices. Returns an exit status. */
+	int (*load)(AthrillCpuMachine *machine);
+	/*
+	 * The host calls this after load and before start to make the console reachable over TCP.
+	 * The machine owns *instance until destroy. NULL if the host has no TCP console.
+	 */
+	const AthrillConsoleOps *(*enable_console)(AthrillCpuMachine *machine, void **instance);
+	/* After load and before start. Without it the machine runs freely. */
 	void (*set_time_gate)(AthrillCpuMachine *machine, AthrillTimeGate gate, void *context);
-	/* Before start. Without it no device of the machine is connected to another machine. bus is for ops->open(). */
+	/*
+	 * After load and before start. Without it no device of the machine is connected to another
+	 * machine. bus is for ops->open().
+	 */
 	void (*set_device_bus)(AthrillCpuMachine *machine, const AthrillDeviceBusOps *ops, AthrillDeviceBus *bus);
 	/* Makes the machine ready to run. Returns an exit status. */
 	int (*start)(AthrillCpuMachine *machine);

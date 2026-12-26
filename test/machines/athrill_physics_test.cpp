@@ -43,7 +43,10 @@ AthrillCpuMachine *create(int, const char *const argv[], uint32_t index, int *)
 	return new AthrillCpuMachine{index, std::stoull(argv[0]), std::stoull(argv[1])};
 }
 
-int uses_keyboard(const AthrillCpuMachine *) { return 0; }
+AthrillConsoleMode console_mode(const AthrillCpuMachine *) { return ATHRILL_CONSOLE_DEFAULT; }
+const AthrillConsoleOps *enable_console(AthrillCpuMachine *, void **) { return nullptr; }
+
+int load(AthrillCpuMachine *) { return 0; }
 
 void set_time_gate(AthrillCpuMachine *machine, AthrillTimeGate gate, void *context)
 {
@@ -78,7 +81,7 @@ void destroy(AthrillCpuMachine *machine) { delete machine; }
 
 const AthrillCpuModule module = {
 	ATHRILL_CPU_MODULE_MAGIC, ATHRILL_CPU_MODULE_ABI, ATHRILL_CORE_VERSION, "counter", "test", 32,
-	create, uses_keyboard, set_time_gate, set_device_bus, start, run, request_stop, destroy,
+	create, console_mode, load, enable_console, set_time_gate, set_device_bus, start, run, request_stop, destroy,
 };
 
 int athrill3(std::vector<const char *> words)
