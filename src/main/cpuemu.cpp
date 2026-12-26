@@ -335,12 +335,10 @@ uint64 MachineClock::batch_budget() const
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 /*
  * Before anything happens at the current clock, in the devices or in the CPU: waits when the clock is past the time that
- * all machines share. Then what the others did up to that time is complete. cpu_freq is in MHz.
+ * all machines share. Then what the others did up to that time is complete.
  */
-void MachineClock::wait_for_shared_time(uint32 cpu_freq)
+void MachineClock::wait_for_shared_time(const CpuClock &cpu_clock)
 {
-	const CpuClock cpu_clock(cpu_freq);
-
 	while (device_clock.clock >= time_gate_clock) {
 		if (stop_requested.load(std::memory_order_relaxed)) {
 			time_gate_clock = device_clock.clock + 1U;
@@ -463,8 +461,9 @@ std_bool MachineClock::run_parallel_round(CpuType &cpu)
 #endif
 #endif
 
-static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu, int core_id_num,
-	const DbgCpuCallbackFuncEnableType &, SymbolState *)
+// Let the devices and the time gates run before the CPU takes its next step.
+static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu, const CpuClock &cpu_clock,
+	int core_id_num, const DbgCpuCallbackFuncEnableType &, SymbolState *)
 {
 	auto &device_clock = clock.device_clock;
 	std_bool is_halt;
@@ -473,7 +472,7 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	if (clock.has_time_gate()) {
-		clock.wait_for_shared_time(cpu.cpu_freq);
+		clock.wait_for_shared_time(cpu_clock);
 	}
 #endif
 	if (clock.console_pending.pending()) {
@@ -497,7 +496,7 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 		clock.limit_to_shared_time();
 	}
 #endif
-	if (clock.is_process() && athrill_hakoniwa_stage(device_clock.clock, cpu.cpu_freq,
+	if (clock.is_process() && athrill_hakoniwa_stage(device_clock.clock, cpu_clock,
 		&device_clock.min_intr_interval) == FALSE) {
 		return TRUE;
 	}
@@ -548,8 +547,9 @@ static inline std_bool cpuemu_thread_run_nodbg(MachineClock &clock, CpuType &cpu
 	device_clock.is_halt = is_halt;
 	return is_halt;
 }
-static inline std_bool cpuemu_thread_run_dbg(MachineClock &clock, CpuType &cpu, int core_id_num,
-	const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols)
+// Give the debugger a chance to stop each core before it runs.
+static inline std_bool cpuemu_thread_run_dbg(MachineClock &clock, CpuType &cpu, const CpuClock &cpu_clock,
+	int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols)
 {
 	auto &device_clock = clock.device_clock;
 	std_bool is_halt;
@@ -564,7 +564,7 @@ static inline std_bool cpuemu_thread_run_dbg(MachineClock &clock, CpuType &cpu, 
 	device_supply_clock_athrill_device();
 #endif /* EXDEV_ENABLE */
 	device_supply_clock(&device_clock);
-	if (athrill_hakoniwa_stage(device_clock.clock, cpu.cpu_freq,
+	if (athrill_hakoniwa_stage(device_clock.clock, cpu_clock,
 		&device_clock.min_intr_interval) == FALSE) {
 		return TRUE;
 	}
@@ -612,12 +612,14 @@ static inline std_bool cpuemu_thread_run_dbg(MachineClock &clock, CpuType &cpu, 
  * Optionally keep pace with wall-clock time and report the skipped clocks
  * before the main loop jumps to the next device interrupt.
  */
-static void cpuemu_sync_skipped_clock(const DeviceClockType &device_clock, uint32 cpu_freq,
-	const DbgCpuCallbackFuncEnableType &debug_options)
+static void cpuemu_sync_skipped_clock(const DeviceClockType &device_clock, const CpuClock &cpu_clock,
+	uint32 sync_time, uint32 show_skip_time)
 {
-	osdep_sync_skipped_clock(device_clock.min_intr_interval,
-		cpu_freq, debug_options.enable_sync_time, debug_options.show_skip_time);
-	return;
+	uint64 skipc_usec = 0U;
+	if (sync_time > 0U) {
+		skipc_usec = cpu_clock.usec_of(device_clock.min_intr_interval - 1U);
+	}
+	osdep_sync_skipped_clock(skipc_usec, sync_time, show_skip_time);
 }
 
 /*
@@ -628,18 +630,18 @@ static void cpuemu_sync_skipped_clock(const DeviceClockType &device_clock, uint3
  * change; only inputs from outside (e.g. a TCP UART) arrive at other
  * simulated times.
  */
-void MachineClock::pace_real_time(uint64 clock, uint32 cpu_freq)
+void MachineClock::pace_real_time(uint64 clock, const CpuClock &cpu_clock)
 {
 	if (clock < real_time_next_clock) {
 		return;
 	}
-	const uint64 simulated_usec = clock / cpu_freq;
+	const uint64 simulated_usec = cpu_clock.usec_of(clock);
 	const uint64 wall_usec = (uint64)std::chrono::duration_cast<std::chrono::microseconds>(
 		std::chrono::steady_clock::now() - real_time_start).count();
 	if (simulated_usec > wall_usec) {
 		std::this_thread::sleep_for(std::chrono::microseconds(simulated_usec - wall_usec));
 	}
-	real_time_next_clock = clock + 1000ULL * cpu_freq;
+	real_time_next_clock = clock + cpu_clock.first_clock_at_usec(1000U);
 }
 
 /*
@@ -649,18 +651,18 @@ void MachineClock::pace_real_time(uint64 clock, uint32 cpu_freq)
  * the CPU loop started, for a front end to show the virtual time and the
  * real-time factor. It only writes; simulated results do not change.
  */
-void MachineClock::report_progress(uint64 clock, uint32 cpu_freq)
+void MachineClock::report_progress(uint64 clock, const CpuClock &cpu_clock)
 {
 	if (clock < progress_next_clock) {
 		return;
 	}
-	const uint64 simulated_usec = clock / cpu_freq;
+	const uint64 simulated_usec = cpu_clock.usec_of(clock);
 	const uint64 wall_usec = (uint64)std::chrono::duration_cast<std::chrono::microseconds>(
 		std::chrono::steady_clock::now() - real_time_start).count();
 	fprintf(stderr, "PROGRESS clock=%llu virtual_usec=%llu wall_usec=%llu\n",
 		(unsigned long long)clock, (unsigned long long)simulated_usec, (unsigned long long)wall_usec);
 	fflush(stderr);
-	const uint64 period = (uint64)progress_msec * 1000ULL * cpu_freq;
+	const uint64 period = cpu_clock.first_clock_at_usec(progress_msec * 1000ULL);
 	progress_next_clock = clock - (clock % period) + period;
 }
 
@@ -676,8 +678,10 @@ static void cpuemu_exit_with_cleanup(int status)
 	exit(status);
 }
 
-template <std_bool (*step)(MachineClock &, CpuType &, int, const DbgCpuCallbackFuncEnableType &, SymbolState *)>
-static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols);
+template <std_bool (*step)(MachineClock &, CpuType &, const CpuClock &, int,
+	const DbgCpuCallbackFuncEnableType &, SymbolState *)>
+static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num,
+	const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols);
 
 void *cpuemu_thread_run(void* arg)
 {
@@ -773,9 +777,13 @@ void *cpuemu_thread_run(void* arg)
 	return NULL;
 }
 
-template <std_bool (*step)(MachineClock &, CpuType &, int, const DbgCpuCallbackFuncEnableType &, SymbolState *)>
-static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols)
+// Use one clock for the whole run so all steps use the same frequency.
+template <std_bool (*step)(MachineClock &, CpuType &, const CpuClock &, int,
+	const DbgCpuCallbackFuncEnableType &, SymbolState *)>
+static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num,
+	const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols)
 {
+	const CpuClock cpu_clock(cpu.cpu_freq);
 	auto &device_clock = clock.device_clock;
 	const uint64 end_clock = clock.get_end_clock();
 	uint64 *clockp = &device_clock.clock;
@@ -801,7 +809,7 @@ static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const
 		if (clock.is_process()) {
 			osdep_handle_terminate_request();
 		}
-		const std_bool is_halt = step(clock, cpu, core_id_num, debug_options, symbols);
+		const std_bool is_halt = step(clock, cpu, cpu_clock, core_id_num, debug_options, symbols);
 
 		if ((enable_skip == TRUE) && (is_halt == TRUE)
 				&& (device_clock.can_skip_clock == TRUE)
@@ -809,23 +817,18 @@ static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num, const
 			/*
 			 * CPU is halted: jump to the next device interrupt.
 			 */
-			if (clock.is_process()) {
-				cpuemu_sync_skipped_clock(device_clock, cpu.cpu_freq, debug_options);
-			}
-			else {
-				osdep_sync_skipped_clock(device_clock.min_intr_interval, cpu.cpu_freq,
-					debug_options.enable_sync_time, 0U);
-			}
+			cpuemu_sync_skipped_clock(device_clock, cpu_clock, debug_options.enable_sync_time,
+				clock.is_process() ? debug_options.show_skip_time : 0U);
 			device_clock.clock += device_clock.min_intr_interval;
 		}
 		else {
 			device_clock.clock += 1U;
 		}
 		if (clock.real_time != 0U) {
-			clock.pace_real_time(device_clock.clock, cpu.cpu_freq);
+			clock.pace_real_time(device_clock.clock, cpu_clock);
 		}
 		if (clock.progress_msec != 0U) {
-			clock.report_progress(device_clock.clock, cpu.cpu_freq);
+			clock.report_progress(device_clock.clock, cpu_clock);
 		}
 	}
 }

@@ -24,6 +24,15 @@ public:
 	{
 		return (time.ns / 1000U) * mhz + ((time.ns % 1000U) * mhz + 999U) / 1000U;
 	}
+	// The same in whole microseconds, for what counts in them: Hakoniwa, the pace of real time, reports.
+	uint64_t usec_of(uint64_t clock) const
+	{
+		return clock / mhz;
+	}
+	uint64_t first_clock_at_usec(uint64_t usec) const
+	{
+		return usec * mhz;
+	}
 
 private:
 	uint64_t mhz;
