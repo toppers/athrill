@@ -51,7 +51,7 @@ if [ "$2" = build ]; then
 fi
 
 cp $NODES/key /tmp/key; chmod 600 /tmp/key
-SSH="-i /tmp/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 -o ControlMaster=auto -o ControlPath=/tmp/control -o ControlPersist=20"
+SSH="-i /tmp/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=5 -o ControlMaster=auto -o ControlPath=/tmp/control -o ControlPersist=20"
 # shellcheck disable=SC2086
 scp -q $SSH "$NODES/bin/$NODE" "root@192.168.77.2:/nodes/bin/.$NODE.new" \
 	|| { echo "no ssh in the flight: it has ended, or started without nodes.img. The next one has the new $NODE" >&2; exit 1; }

@@ -125,7 +125,7 @@ had about 2,600 points where they had had about 12,000, and the vehicle went on 
 During such a flight, from the shell of step 1:
 
 ```bash
-ssh -i nodes/key -o StrictHostKeyChecking=no root@192.168.77.2
+ssh -i nodes/key -o StrictHostKeyChecking=no -o ServerAliveInterval=5 root@192.168.77.2
 ```
 
 There, `ps`, `top`, `cat /tmp/points.txt` and the other commands of BusyBox work. The key is made on your computer by
@@ -205,6 +205,7 @@ The image has the libraries of `rclcpp`, PX4's messages and `std_msgs`, `geometr
 | `no flight with ROS_PORT=7711 is running` | The node is on the disk all the same; the next flight has it |
 | `no ssh in the flight` | It started before there was a `nodes.img`: start it again |
 | `the image lacks what the new ... needs` | See [A node of your own](#a-node-of-your-own) |
+| An `ssh` shell no longer answers | The flight has ended; to `ssh` it is a computer without power. With `ServerAliveInterval=5` it ends by itself after some 15 s; Enter, `~`, `.` ends it at once |
 | The records of two flights differ | Something outside was joined, or `nodes.img` is another one |
 
 # Clean up
