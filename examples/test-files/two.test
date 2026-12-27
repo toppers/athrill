@@ -1,0 +1,8 @@
+machine stm32 -c1 -m ../../../athrill-target-stm32/test/console/memory.txt -d stm32.txt ../../../athrill-target-stm32/test/console/console.elf
+machine linux --cpu "${ARMV8A_CPU}" -c1 -m ../../../athrill-target-armv8a/test/linux/memory.txt -d linux.txt ../../../athrill-target-armv8a/test/linux/build/linux.elf
+stm32: wait "READY"
+stm32: send "AB"
+linux: wait "athrill# "
+linux: send "echo $((40 + 2))\n"
+linux: wait "\n42\n"
+stm32: wait "<A><B>"

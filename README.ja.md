@@ -20,6 +20,7 @@ Athrill は仮想クロック（1命令1クロック，アイドル時間は飛�
 また，[箱庭](https://github.com/toppers/hakoniwa)と同期して動かせます（`--hakoniwa`）．
 
 32ビットと64ビットなど，CPUの異なるマシンを1つのプロセスで並べて動かせます（[`athrill3 --machine`（英語）](docs/multi-instance.md)）．
+[`athrill3 --test` のテストファイル（英語）](docs/test-files.md)で，コンソールに入力を送り，応答を確認して，結果をCIに報告できます．
 
 **デモ：[3D LiDAR 付きの PX4 と Linux（英語）](docs/px4-lidar-demo.md)**．無改造の PX4 ファームウェアを動かす仮想マイコン，
 ROS 2 を動かす仮想の Linux コンピュータ，LiDAR 付きのドローンが飛ぶ世界を，1つのプロセスで動かします．

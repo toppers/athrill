@@ -23,6 +23,10 @@ command/remote/remote_cui_client/main.c
 config/hakoniwa/athrill-pdudef.json
 docs/configuration.md
 docs/console-input.md
+docs/test-files.md
+examples/test-files/linux.txt
+examples/test-files/stm32.txt
+examples/test-files/two.test
 src/bus/bus.c
 src/bus/bus.h
 src/cpu/cpu.h

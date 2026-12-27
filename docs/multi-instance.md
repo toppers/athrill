@@ -26,6 +26,8 @@ version of the interface. CPU modules are for macOS and Linux.
 
 ## Run
 
+To send console input and check replies in virtual time, use [a test file with `athrill3 --test`](test-files.md).
+
 ```bash
 build-stm32/athrill3 \
   --machine -c1 -m stm32/memory.txt -d stm32/device.txt --console-log stm32/console.txt stm32/firmware.elf \
