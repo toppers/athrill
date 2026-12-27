@@ -126,7 +126,7 @@ struct Line {
 		case '\\':
 		case '"': text += code; break;
 		case 'x': {
-			unsigned byte;
+			unsigned byte = 0;
 			if (rest.size() < 2 || std::from_chars(rest.data(), rest.data() + 2, byte, 16).ptr != rest.data() + 2) {
 				return fail("expected two hex digits after \\x");
 			}
