@@ -39,6 +39,10 @@ void TestRun::output(size_t machine, AthrillSimTime time, uint8_t data)
 		return;
 	}
 
+	// The end of a line is mostly "\r\n".
+	while (console.line.size() > console.recorded && console.line.back() == '\r') {
+		console.line.pop_back();
+	}
 	console.history.push_back(console.line);
 	if (console.history.size() > 20) {
 		console.history.pop_front();
