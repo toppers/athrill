@@ -15,10 +15,10 @@ A target needs `ATHRILL_ENABLE_MULTI_INSTANCE=ON`. With `ATHRILL_BUILD_CPU_MODUL
 ```bash
 cmake -S athrill-target-stm32 -B build-stm32 -DCMAKE_BUILD_TYPE=Release -DATHRILL_ENABLE_JIT=ON \
   -DATHRILL_DEVICE_ENABLE_TICK_SKIP=ON -DATHRILL_ENABLE_MULTI_INSTANCE=ON
-cmake --build build-stm32 --parallel
+cmake --build build-stm32 --parallel 8
 cmake -S athrill-target-armv8a -B build-armv8a -DCMAKE_BUILD_TYPE=Release -DATHRILL_ENABLE_JIT=ON \
   -DATHRILL_ENABLE_MULTI_INSTANCE=ON -DATHRILL_BUILD_CPU_MODULE=ON
-cmake --build build-armv8a --parallel
+cmake --build build-armv8a --parallel 8
 ```
 
 Build all of them from one checkout of the core: `athrill3` refuses a module with another core version or another
