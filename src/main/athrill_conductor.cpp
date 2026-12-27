@@ -134,3 +134,13 @@ const AthrillTimeModule *athrill_conductor()
 {
 	return &conductor_module;
 }
+
+AthrillTimeConductor *copy_conductor(const AthrillTimeConductor *original, AthrillSimTime boundary)
+{
+	auto *copy = new AthrillTimeConductor(static_cast<uint32_t>(original->machines.size()), original->window);
+	copy->machines = original->machines;
+	copy->allowed.store(boundary.ns + original->window, std::memory_order_relaxed);
+	copy->work = original->work;
+	copy->work_context = original->work_context;
+	return copy;
+}

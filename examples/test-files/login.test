@@ -1,0 +1,17 @@
+machine linux -c1 -m ../../../athrill-target-armv8a/test/linux/memory.txt -d login.txt ../../../athrill-target-armv8a/test/linux/build/linux-login.elf
+limit 30s
+wait "athrill login: "
+send "root\n"
+wait "Password: "
+send "athrill\n"
+wait "~ # "
+
+test "adds"
+send "echo $((40 + 2))\n"
+wait "\n42\n"
+wait "~ # "
+
+test "has a root file system"
+send "ls /\n"
+wait "etc"
+wait "~ # "

@@ -6,6 +6,35 @@
 #include <string_view>
 #include <utility>
 
+size_t test_character(const std::string &text, size_t offset, unsigned &value)
+{
+	unsigned char lead = text[offset];
+	if (lead < 128) {
+		value = lead;
+		return lead >= 32 || lead == '\t' || lead == '\n' || lead == '\r' ? 1 : 0;
+	}
+	if (lead < 0xC2 || lead > 0xF4) {
+		return 0;
+	}
+	size_t length = lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+	if (text.size() - offset < length) {
+		return 0;
+	}
+	value = lead & (0x7F >> length);
+	for (size_t i = 1; i < length; i++) {
+		unsigned char byte = text[offset + i];
+		if ((byte & 0xC0) != 0x80) {
+			return 0;
+		}
+		value = (value << 6) | (byte & 0x3F);
+	}
+	if ((length == 3 && value < 0x800) || (length == 4 && value < 0x10000)
+		|| (value >= 0xD800 && value <= 0xDFFF) || value == 0xFFFE || value == 0xFFFF || value > 0x10FFFF) {
+		return 0;
+	}
+	return length;
+}
+
 namespace {
 using Kind = TestStep::Kind;
 
@@ -225,6 +254,45 @@ bool step(Line &line, const TestFile &file, std::string_view command, TestStep &
 	return line.time(step.duration);
 }
 
+bool printable(const std::string &name)
+{
+	for (size_t i = 0; i < name.size();) {
+		unsigned value;
+		size_t size = test_character(name, i, value);
+		if (size == 0 || value < 32 || (value >= 127 && value < 0xA0) || value == 0x2028 || value == 0x2029) {
+			return false;
+		}
+		i += size;
+	}
+	return true;
+}
+
+bool test(Line &line, TestFile &file)
+{
+	std::string name;
+	if (!line.text(name)) {
+		return false;
+	}
+	line.skip();
+	if (!line.rest.empty()) {
+		return line.fail("remove the extra words after the test name");
+	}
+	if (!printable(name)) {
+		return line.fail("use printable text on one line for the test name");
+	}
+	for (const auto &test : file.tests) {
+		if (test.name == name) {
+			return line.fail("give each test a different name");
+		}
+	}
+	size_t first = file.steps.size();
+	if (!file.tests.empty() && file.tests.back().first == first) {
+		return line.fail("add a step to the preceding test");
+	}
+	file.tests.push_back({std::move(name), first, first});
+	return true;
+}
+
 bool parse(Line &line, TestFile &file, size_t number)
 {
 	line.skip();
@@ -240,7 +308,7 @@ bool parse(Line &line, TestFile &file, size_t number)
 		return line.words(file.options);
 	}
 	if (command == "machine") {
-		if (!file.steps.empty()) {
+		if (!file.steps.empty() || !file.tests.empty()) {
 			return line.fail("declare all machines before the steps");
 		}
 		auto name = line.word();
@@ -256,6 +324,9 @@ bool parse(Line &line, TestFile &file, size_t number)
 	if (file.machines.empty()) {
 		return line.fail("declare a machine before the steps");
 	}
+	if (command == "test") {
+		return test(line, file);
+	}
 	TestStep next{};
 	next.line = number;
 	next.source = std::move(source);
@@ -267,6 +338,9 @@ bool parse(Line &line, TestFile &file, size_t number)
 		return line.fail("remove the extra words after the step");
 	}
 	file.steps.push_back(std::move(next));
+	if (!file.tests.empty()) {
+		file.tests.back().end = file.steps.size();
+	}
 	return true;
 }
 }
@@ -291,7 +365,7 @@ bool TestFile::read(std::istream &input, std::string &error)
 		error = std::to_string(number + 1) + (input.bad() ? ": cannot read the test file" : ": declare a machine");
 		return false;
 	}
-	if (steps.empty()) {
+	if (steps.empty() || (!tests.empty() && tests.back().first == steps.size())) {
 		error = std::to_string(number + 1) + ": add a step";
 		return false;
 	}

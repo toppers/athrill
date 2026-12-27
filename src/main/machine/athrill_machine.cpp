@@ -488,6 +488,13 @@ AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options,
 					return nullptr;
 				}
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+				auto copy = static_cast<const uint32 *>(athrill_shared_library_symbol(
+					handle, "athrill_device_plugin_copy_v1", nullptr, 0));
+				if (copy == nullptr || *copy != 1U) {
+					machine->copy_refusal = "device plugin needs athrill_device_plugin_copy_v1 = 1";
+				}
+#endif
 				auto process_state = static_cast<const uint32 *>(athrill_shared_library_symbol(
 					handle, "athrill_device_plugin_process_state_v1", nullptr, 0));
 				if (process_state != nullptr && *process_state == 1U) {

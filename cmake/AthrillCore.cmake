@@ -173,6 +173,8 @@ if(ATHRILL_ENABLE_MULTI_INSTANCE AND ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
 			"${ATHRILL_SRC_DIR}/main/console_server.cpp")
 	endif()
 	list(APPEND ATHRILL_MAIN_SOURCES
+		"${ATHRILL_SRC_DIR}/main/process_copy.cpp"
+		"${ATHRILL_SRC_DIR}/main/test/test_copies.cpp"
 		"${ATHRILL_SRC_DIR}/main/machine_modules.cpp"
 		"${ATHRILL_SRC_DIR}/main/test/test_file.cpp"
 		"${ATHRILL_SRC_DIR}/main/test/test_run.cpp"

@@ -47,4 +47,31 @@ with tempfile.TemporaryDirectory(dir=".") as folder:
     for text in ["options --max-delay-usec 0\nmachine a first", "machine a wrong\nwait \"x\"", "machine a first --console tcp"]:
         case.write_text(text)
         run("--test", "cases/echo.test")
+    case.write_text('machine a first\nwait ">"\ntest "one"\nwait "lost"\ntest "two & three"\nsend "ok\\n"\nwait "ok"\n')
+    summary = run("--test", case, "--only", "two & three", "--record", "only", "--junit", "only.xml", status=0)
+    assert summary == "PASS echo.test: two & three: 3 steps, 0.002 s of virtual time\n"
+    assert (work / "only").read_text().startswith("[")
+    assert ET.parse(work / "only.xml").find("testcase").get("name") == "echo.test: two & three"
+    for option in ["--only=missing", "--jobs=0", "--jobs=-1", "--jobs=2x", "--jobs="]:
+        run("--test", case, option, "--only=one")
+    case.write_text('machine a first\nwait "absent" within 0ms\ntest "one"\npause 0ms\ntest "two"\npause 0ms\n')
+    summary = run("--test", case, "--junit", "start.xml", status=1)
+    assert summary.count("FAIL ") == 1 and "absent" in summary
+    failures = ET.parse(work / "start.xml").findall("testcase/failure")
+    assert len(failures) == 2 and failures[0].get("message") == failures[1].get("message")
+    if sys.platform in ("darwin", "linux"):
+        case.write_text('machine a first\nmachine b second\ntest "early"\na: wait ">"\n'
+                        'test "both"\nb: send "ok"\nb: wait "ok"\na: wait ">"\n')
+        summary = run("--test", case, "--jobs=2", "--record", "many", status=0)
+        assert summary.endswith("PASS echo.test: 2 tests\n")
+        record = (work / "many").read_bytes()
+        for name in ("early", "both"):
+            run("--test", case, "--only", name, "--record", "one", status=0)
+            assert b"== " + name.encode() + b"\n" + (work / "one").read_bytes() in record
+        for option in ("--time", "--physics"):
+            case.write_text(f'options {option} missing\nmachine a first\ntest "a"\npause 0ms\n')
+            run("--test", case)
+    for text in ['test "a"\n', 'test "a"\npause 0ms\ntest "a"\npause 0ms']:
+        case.write_text("machine a first\n" + text)
+        run("--test", case)
 print("PASS record, JUnit and command line")

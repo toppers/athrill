@@ -45,6 +45,73 @@ PASS login.test: 9 steps, 0.384 s of virtual time
 
 The count includes `limit` and each `wait` and `send`.
 
+## One start, many tests
+
+In [login.test](../examples/test-files/login.test) Linux boots and logs in once.
+The first test checks arithmetic and the second lists the root directory. Each
+starts at the same shell prompt.
+
+```sh
+./build-armv8a/athrill3 --test athrill/examples/test-files/login.test --jobs 2 --record build-armv8a/record.txt --junit build-armv8a/result.xml
+```
+
+Write the common steps before the first `test`. Each `test "name"` starts a
+new group of steps. Give each group at least one step and a unique, nonempty
+name of printable text on one line. The first group can start right after the
+machines. The shared limit, open `never` watches and console search positions
+carry over. The first steps of each group run at the same time boundary as
+the last common step.
+
+On macOS and Linux, Athrill pauses the machines at that boundary and forks a
+process for each test. `--jobs n` limits concurrent copies to a positive
+number. By default Athrill divides the number of hardware threads by the
+number of machines and uses at least one job.
+
+```sh
+./build-armv8a/athrill3 --test athrill/examples/test-files/login.test --only "adds"
+```
+
+`--only` runs the common steps and one named test in one continuous run.
+It works on Windows and with setups that cannot be copied. A file without
+named tests still runs as a single test.
+
+Nothing is stored on disk. The common start exists only while this `athrill3`
+runs. You cannot continue from it later, on another computer or after
+`athrill3` has ended.
+
+What a copy gets from the common start:
+
+| Part | In each copy |
+| --- | --- |
+| Memory, registers, devices, buses | The same state, private from then on. |
+| Machine threads | New ones. All machines wait at the boundary when the process is copied, so none is in the middle of a step. The bus has done its work of that boundary, and it is not done twice. |
+| Code made by the JIT | Stays in private memory at the same address and is used further. |
+| Standard output and error | Written out before copying. The output of a copy goes to a file without a name, and Athrill prints it under the test's name when all tests have ended. |
+| Files open for reading | Opened again, with a position of their own. |
+| Files open for writing, such as an SD card image, a disk, a trace or a console log | A private copy without a name. The original keeps the contents it had at the common start. What a test writes disappears when the test ends. |
+| Files opened during a test | Opened by their name as usual. Two tests that write the same path can disturb each other. |
+
+APFS, btrfs and XFS share the blocks of a copied file, so even a large disk image
+takes no time and no space. On other file systems such as ext4, each test needs the
+time and the space for the data in the image. Use `--jobs` to limit how many copies
+exist at a time. If `athrill3` is killed with SIGKILL in the instant in which a private
+copy is made, a file `athrill-XXXXXX` can stay beside the original.
+
+Copying requires the built-in conductor and excludes `--time` and `--physics`.
+A device plugin must export `athrill_device_plugin_copy_v1` with value 1.
+At the boundary Athrill refuses extra threads, writable shared mappings,
+and open sockets, pipes, terminals and other special files. So a serial line
+or a console over TCP, a network of the host and a connected simulator are refused.
+Standard streams, descriptors inherited at startup and `/dev/null`, `/dev/zero` and
+`/dev/urandom` are exempt. A refusal gives the reason and exit status 2.
+
+Athrill prints each copy's messages and results in file order. Steps and
+virtual time include the common start. A failed or crashed test leaves the
+others running. The record has a `== name` line before each test's record,
+which matches `--only`. JUnit has one case per test. If the common start
+fails, Athrill prints one failure and reports that reason for every case.
+Ctrl+C or SIGTERM stops the copies and returns status 1.
+
 ## Lines in a test file
 
 Write one line per step. Blank lines and lines beginning with `#` after optional
@@ -54,6 +121,7 @@ whitespace are ignored. The test passes when the last step finishes.
 | --- | --- |
 | `options <words>` | Optional shared arguments that go before the first `--machine`. Use once, before any machine. |
 | `machine <name> <words>` | Give a machine a unique name and the arguments that follow `--machine`. Declare at least one, all before the steps. |
+| `test "name"` | Start a named test. The steps before the first one are the common start. |
 | `limit <time>` | Set the default timeout for each following wait. It starts at 10 seconds. |
 | `wait "text" [within <time>]` | Continue at the first match. Use `within` to override the limit for this wait. |
 | `send "text"` | Type exactly these bytes. Include `\n` for Enter. |
@@ -136,7 +204,7 @@ The last two lines of `build-armv8a/login.txt` show both waits completing at the
 [    0.384000] test  | 10: wait "~ # "
 ```
 
-`--junit` writes one test case with its virtual time in seconds. On failure
+`--junit` writes each test case with its virtual time in seconds. On failure
 the `failure` element includes the reason and the console tails.
 The successful `build-armv8a/login.xml` contains
 
@@ -167,7 +235,7 @@ See [GitHub's upload action](https://github.com/actions/upload-artifact#usage).
 
 ## What Athrill refuses
 
-- Use `--test` with optional `--record` and `--junit` only. Put machine and shared
+- Use `--test` with optional `--record` and `--junit`. Named tests also accept `--jobs` and `--only`. Put machine and shared
   options in the file. Use separate files for the test and the two reports.
 - `--max-delay-usec 0` removes the shared boundaries that the test needs.
   `--console` and `--console-port` allow input from the host at unpredictable times.

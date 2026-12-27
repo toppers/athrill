@@ -7,6 +7,7 @@ enable_testing()
 set(main ../../src/main)
 add_executable(test_files test_files.cpp
   ${main}/test/test_file.cpp ${main}/test/test_run.cpp ${main}/test/test_report.cpp
+  ${main}/process_copy.cpp ${main}/test/test_copies.cpp
   ${main}/machine_modules.cpp ${main}/machine_cli.cpp ${main}/athrill_conductor.cpp
   ${main}/device_bus_host.cpp ${main}/physics_host.cpp ../../src/lib/shared_library.c)
 target_compile_features(test_files PRIVATE cxx_std_17)
@@ -19,6 +20,15 @@ if(WIN32)
 else()
   target_compile_options(test_files PRIVATE -Wall -Wextra)
   target_sources(test_files PRIVATE ${main}/console_server.cpp)
+endif()
+if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(process_copy_test process_copy_test.cpp ${main}/process_copy.cpp)
+  target_compile_features(process_copy_test PRIVATE cxx_std_17)
+  target_compile_options(process_copy_test PRIVATE -Wall -Wextra)
+  target_include_directories(process_copy_test PRIVATE ${main})
+  target_link_libraries(process_copy_test PRIVATE Threads::Threads)
+  add_test(NAME process_copy COMMAND process_copy_test)
+  set_tests_properties(process_copy PROPERTIES TIMEOUT 60)
 endif()
 add_test(NAME test_files COMMAND test_files)
 set_tests_properties(test_files PROPERTIES ENVIRONMENT "ATHRILL_TEST_WORD=two words")

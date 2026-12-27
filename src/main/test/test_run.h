@@ -19,7 +19,11 @@ class TestRun {
 public:
 	using Send = std::function<uint32_t(size_t, const uint8_t *, uint32_t)>;
 
-	explicit TestRun(const TestFile &file, bool record = false);
+	explicit TestRun(const TestFile &file, bool record = false, const TestCase *only = nullptr);
+	bool at_point() const { return point; }
+	bool select(const TestCase &test, const Send &send);
+	const TestCase *selected() const { return choice; }
+	bool ended(size_t machine) const { return consoles[machine].ended; }
 	void output(size_t machine, AthrillSimTime time, uint8_t data);
 	void ended(size_t machine, int status);
 	bool boundary(AthrillSimTime time, const Send &send);
@@ -27,7 +31,7 @@ public:
 
 	const TestFile &file;
 	uint64_t time() const { return now; }
-	size_t completed() const { return index; }
+	size_t completed() const { return count; }
 	const std::string &failure() const { return reason; }
 	const TestStep *failed_step() const { return failed; }
 	std::string tail(size_t machine) const;
@@ -50,6 +54,7 @@ private:
 		size_t start;
 	};
 
+	void choose(const TestCase &test);
 	void flush(size_t machine);
 	void trim_output();
 	void log(size_t machine, TestEvent::Kind kind, const std::string &text);
@@ -63,6 +68,11 @@ private:
 	std::vector<Watch> watches;
 	bool recording;
 	std::vector<TestEvent> record;
+	const TestCase *choice;
+	size_t end;
+	bool common;
+	bool point = false;
+	size_t count = 0;
 	size_t index = 0;
 	uint64_t now = 0;
 	uint64_t start = 0;

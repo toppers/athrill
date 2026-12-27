@@ -34,6 +34,8 @@ public:
 	AthrillDeviceBus *buses() const { return handle; }
 	// All machines have made their devices, none has run. False: it said what does not fit.
 	bool ready();
+	// After the machines have ended: the library tells what was sent and lost.
+	void close();
 
 private:
 	struct Rename {

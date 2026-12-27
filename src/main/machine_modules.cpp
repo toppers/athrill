@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -23,7 +24,7 @@
 #include "athrill_version.h"
 #include "device_bus_host.h"
 #include "physics_host.h"
-#include "test/test_run.h"
+#include "test/test_copies.h"
 #ifndef _WIN32
 #include "console_server.h"
 #endif
@@ -86,6 +87,9 @@ struct Shared {
 	DeviceBusHost bus;
 	PhysicsHost physics;
 	TestRun *test = nullptr;
+	TestCopies *copies = nullptr;
+	enum class Point { running, waiting, released };
+	std::atomic<Point> point{Point::running};
 	Machines *machines = nullptr;
 	bool module_options = false;
 	unsigned console_port = 0;
@@ -127,10 +131,12 @@ int usage()
 	return 1;
 }
 
+std::atomic<bool> copying{false};
+
 void stop_signal(int)
 {
 	// Only the coordinating thread may access the machines.
-	if (interrupted.exchange(true, std::memory_order_relaxed)) {
+	if (interrupted.exchange(true, std::memory_order_relaxed) && !copying.load(std::memory_order_relaxed)) {
 		std::_Exit(1);
 	}
 }
@@ -370,6 +376,14 @@ AthrillSimTime advance(void *context, AthrillSimTime now)
 	return client->time->module->advance(client->time->conductor, client->machine, now);
 }
 
+TestRun::Send sender(Machines &machines)
+{
+	return [&](size_t i, const uint8_t *data, uint32_t size) {
+		auto &machine = machines[i];
+		return machine.module->console_input(machine.handle, data, size);
+	};
+}
+
 // The buses first: a command that comes over one is then as old as any other.
 void work(void *context, AthrillSimTime boundary)
 {
@@ -381,13 +395,17 @@ void work(void *context, AthrillSimTime boundary)
 		return;
 	}
 	auto &machines = *shared->machines;
-	auto send = [&](size_t i, const uint8_t *data, uint32_t size) {
-		auto &machine = machines[i];
-		return machine.module->console_input(machine.handle, data, size);
-	};
-	if (shared->test->boundary(boundary, send)) {
+	if (shared->test->boundary(boundary, sender(machines))) {
 		for (auto &machine : machines) {
 			machine.module->request_stop(machine.handle);
+		}
+	}
+	else if (shared->test->at_point()) {
+		// Keep the conductor locked until all the copies have ended.
+		auto running = Shared::Point::running;
+		shared->point.compare_exchange_strong(running, Shared::Point::waiting);
+		while (shared->point.load() == Shared::Point::waiting) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		}
 	}
 }
@@ -460,6 +478,16 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 		}
 #endif
 	}
+	if (shared.copies != nullptr) {
+		for (const auto &machine : machines) {
+			const char *reason = machine.module->copy_refusal == nullptr ? "CPU does not support copying"
+				: machine.module->copy_refusal(machine.handle);
+			if (reason != nullptr) {
+				std::fprintf(stderr, "ERROR: machine group %zu: %s. Use --only to run one test\n", machine.index, reason);
+				return 2;
+			}
+		}
+	}
 	for (auto &client : clients) {
 		Machine &machine = machines[client.machine];
 
@@ -504,9 +532,35 @@ void stop(Machines &machines, const SharedTime &time)
 	}
 }
 
-// Each machine in a thread of its own; one that ends leaves the others running. Returns an exit status.
-int run(Machines &machines, const SharedTime &time)
+int run(Shared &shared, SharedTime &time);
+
+int run_copies(Shared &shared, SharedTime &time)
 {
+	auto &test = *shared.test;
+	auto &machines = *shared.machines;
+	size_t threads = 1;
+	for (size_t i = 0; i < machines.size(); i++) {
+		if (!test.ended(i)) {
+			threads++;
+		}
+	}
+	return shared.copies->run(test, threads, interrupted, [&](const TestCase &selected) {
+		// The old conductor and the original threads belong to the parent.
+		time.conductor = copy_conductor(time.conductor, {test.time()});
+		shared.point.store(Shared::Point::released);
+		if (!test.select(selected, sender(machines)) && run(shared, time) == 2) {
+			throw std::runtime_error("cannot restart the machine threads");
+		}
+		// As at the end of any run: the devices and the buses have their last messages.
+		machines.clear();
+		shared.bus.close();
+	});
+}
+
+// Each machine in a thread of its own; one that ends leaves the others running. Returns an exit status.
+int run(Shared &shared, SharedTime &time)
+{
+	auto &machines = *shared.machines;
 	std::atomic<size_t> finished{0};
 	std::vector<std::thread> threads;
 	int status = 0;
@@ -514,6 +568,9 @@ int run(Machines &machines, const SharedTime &time)
 	threads.reserve(machines.size());
 	try {
 		for (size_t i = 0; i < machines.size(); i++) {
+			if (shared.test != nullptr && shared.test->ended(i)) {
+				continue;
+			}
 			threads.emplace_back([&machine = machines[i], &time, &finished, i] {
 				machine.status = machine.module->run(machine.handle);
 				if (machine.test != nullptr) {
@@ -529,10 +586,21 @@ int run(Machines &machines, const SharedTime &time)
 	catch (const std::system_error &error) {
 		std::fprintf(stderr, "ERROR: machine group %zu: %s\n", threads.size(), error.what());
 		status = 1;
+		shared.point.store(Shared::Point::released);
 		stop(machines, time);
 	}
 	while (finished.load(std::memory_order_relaxed) < threads.size()) {
+		if (shared.point.load() == Shared::Point::waiting) {
+			status = run_copies(shared, time);
+			for (auto &machine : machines) {
+				machine.module->request_stop(machine.handle);
+			}
+			shared.point.store(Shared::Point::released);
+			time.module->stop(time.conductor);
+			break;
+		}
 		if (interrupted.load(std::memory_order_relaxed)) {
+			shared.point.store(Shared::Point::released);
 			stop(machines, time);
 			break;
 		}
@@ -540,6 +608,9 @@ int run(Machines &machines, const SharedTime &time)
 	}
 	for (auto &thread : threads) {
 		thread.join();
+	}
+	if (shared.test != nullptr && shared.test->at_point()) {
+		return status;
 	}
 	if (machines.front().test != nullptr) {
 		if (status != 0) {
@@ -579,7 +650,7 @@ void *load_module_symbol(const std::string &path, const char *symbol)
 	return address;
 }
 
-int run_machine_modules(int argc, const char *argv[], TestRun *test)
+int run_machine_modules(int argc, const char *argv[], TestRun *test, TestCopies *copies)
 {
 	Shared shared;
 	SharedTime time;
@@ -587,6 +658,7 @@ int run_machine_modules(int argc, const char *argv[], TestRun *test)
 	Machines machines;
 
 	shared.test = test;
+	shared.copies = copies;
 	shared.machines = &machines;
 	std::vector<const char *> words;
 	if (test != nullptr) {
@@ -611,6 +683,18 @@ int run_machine_modules(int argc, const char *argv[], TestRun *test)
 	if (!parse(argc, argv, machines, time, shared)) {
 		return test != nullptr ? 2 : (shared.module_options ? usage() : 1);
 	}
+	if (copies != nullptr) {
+		if (!time.path.empty() || shared.physics.is_used()) {
+			std::fputs("ERROR: copying requires the built-in conductor and no --physics. Use --only\n", stderr);
+			return 2;
+		}
+		auto reason = copies->process.refusal(1);
+		if (!reason.empty()) {
+			std::fprintf(stderr, "ERROR: %s. Use --only to run one test\n", reason.c_str());
+			return 2;
+		}
+	}
+	copying.store(copies != nullptr, std::memory_order_relaxed);
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install the signal handlers\n", stderr);
 		return error;
@@ -641,8 +725,8 @@ int run_machine_modules(int argc, const char *argv[], TestRun *test)
 		if (!server.start(shared.console_port)) {
 			return error;
 		}
-		return run(machines, time);
+		return run(shared, time);
 	}
 #endif
-	return run(machines, time);
+	return run(shared, time);
 }
