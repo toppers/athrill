@@ -110,12 +110,12 @@ The two computers and the serial line between them:
 cd "$HOME/px4-lidar"
 cmake -S athrill-target-stm32 -B build-stm32 -DCMAKE_BUILD_TYPE=Release -DATHRILL_ENABLE_JIT=ON \
   -DATHRILL_DEVICE_ENABLE_TICK_SKIP=ON -DATHRILL_ENABLE_MULTI_INSTANCE=ON
-cmake --build build-stm32 --parallel
+cmake --build build-stm32 --parallel 8
 cmake -S athrill-target-armv8a -B build-armv8a -DCMAKE_BUILD_TYPE=Release -DATHRILL_ENABLE_JIT=ON \
   -DATHRILL_ENABLE_MULTI_INSTANCE=ON -DATHRILL_BUILD_CPU_MODULE=ON
-cmake --build build-armv8a --parallel
+cmake --build build-armv8a --parallel 8
 cmake -S athrill-device -B build-device -DCMAKE_BUILD_TYPE=Release
-cmake --build build-device --parallel --target athrill_device_bus
+cmake --build build-device --parallel 8 --target athrill_device_bus
 ```
 
 Gazebo with its sensors and its LiDAR:
@@ -127,7 +127,7 @@ pixi run cmake -S ../common -B "$HOME/px4-lidar/build-gz" -DCMAKE_BUILD_TYPE=Rel
   -DATHRILL_ADDRESS_WIDTH=32 -DHAKO_SENSOR_DEVICE_BUILD_GAZEBO=ON \
   -DHAKONIWA_SENSOR_ADAPTER_GAZEBO_DIR="$HOME/px4-lidar/hakoniwa-sensor-adapter-gazebo" \
   -DCMAKE_PREFIX_PATH="$PWD/.pixi/envs/default;/usr/local/hakoniwa"
-pixi run cmake --build "$HOME/px4-lidar/build-gz" --target hako_sensor_device_gz --parallel
+pixi run cmake --build "$HOME/px4-lidar/build-gz" --target hako_sensor_device_gz --parallel 8
 ```
 
 ## 4. Fly

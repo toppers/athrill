@@ -49,7 +49,7 @@ cd "$HOME/px4-lidar"
 docker build --platform linux/arm64 -t athrill-px4-lidar athrill/examples/px4-lidar/linux
 git clone https://github.com/PX4/px4_msgs.git && git -C px4_msgs checkout -q 86d8239e962f6939e05c3737784f60c02fa884db
 docker run --rm --platform linux/arm64 -v "$PWD:/parts" athrill-px4-lidar bash -c 'cmake -S /parts/px4_msgs -B /tmp/b -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/parts/px4_msgs/install && cmake --build /tmp/b --parallel && cmake --install /tmp/b'
+  -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/parts/px4_msgs/install && cmake --build /tmp/b --parallel 4 && cmake --install /tmp/b'
 ```
 
 # 1. Look at the topics
