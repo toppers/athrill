@@ -18,8 +18,9 @@ std::string duration(uint64_t ns)
 }
 }
 
-TestRun::TestRun(const TestFile &file, bool record)
-	: file(file), consoles(file.machines.size()), recording(record)
+TestRun::TestRun(const TestFile &file, bool record, const TestCase *only)
+	: file(file), consoles(file.machines.size()), recording(record), choice(only),
+	  end(file.tests.empty() ? file.steps.size() : file.tests.front().first), common(!file.tests.empty())
 {
 }
 
@@ -161,7 +162,7 @@ bool TestRun::run(const Send &send, bool final)
 		start = now;
 		started = true;
 	}
-	const auto *current = index < file.steps.size() ? &file.steps[index] : nullptr;
+	const auto *current = index < end ? &file.steps[index] : nullptr;
 	for (size_t i = 0; i < consoles.size(); i++) {
 		if (consoles[i].status != 0) {
 			return fail(file.machines[i].name + " stopped with status " + std::to_string(consoles[i].status), current);
@@ -170,7 +171,10 @@ bool TestRun::run(const Send &send, bool final)
 	if (check_never()) {
 		return true;
 	}
-	while (index < file.steps.size()) {
+	while (index < end || (common && choice != nullptr)) {
+		if (index == end) {
+			choose(*choice);
+		}
 		const auto &step = file.steps[index];
 		if (!advance(send)) {
 			if (!reason.empty()) {
@@ -183,10 +187,33 @@ bool TestRun::run(const Send &send, bool final)
 		}
 		log(consoles.size(), TestEvent::Kind::step, std::to_string(step.line) + ": " + step.source);
 		index++;
+		count++;
 		start = now;
 		sent = 0;
 	}
+	if (common && choice == nullptr) {
+		if (final) {
+			return fail("all machines have ended", nullptr);
+		}
+		point = true;
+		return false;
+	}
 	return true;
+}
+
+void TestRun::choose(const TestCase &test)
+{
+	common = false;
+	choice = &test;
+	point = false;
+	index = test.first;
+	end = test.end;
+}
+
+bool TestRun::select(const TestCase &test, const Send &send)
+{
+	choose(test);
+	return boundary({now}, send);
 }
 
 void TestRun::trim_output()
@@ -214,7 +241,7 @@ void TestRun::trim_output()
 void TestRun::close()
 {
 	done = true;
-	if (index < file.steps.size()) {
+	if (index < end) {
 		const auto &step = file.steps[index];
 		log(consoles.size(), TestEvent::Kind::step, std::to_string(step.line) + ": " + step.source + " (failed)");
 	}
@@ -237,12 +264,12 @@ void TestRun::close()
 
 bool TestRun::boundary(AthrillSimTime time, const Send &send)
 {
-	if (!done) {
+	if (!done && !point) {
 		now = time.ns;
 		if (run(send, false)) {
 			close();
 		}
-		else {
+		else if (!point) {
 			trim_output();
 		}
 	}
@@ -251,14 +278,14 @@ bool TestRun::boundary(AthrillSimTime time, const Send &send)
 
 void TestRun::finish(bool interrupted)
 {
-	if (done) {
+	if (done || point) {
 		return;
 	}
 	for (const auto &console : consoles) {
 		now = std::max(now, console.last);
 	}
 	if (interrupted) {
-		fail("interrupted", index < file.steps.size() ? &file.steps[index] : nullptr);
+		fail("interrupted", index < end ? &file.steps[index] : nullptr);
 	}
 	else {
 		run({}, true);

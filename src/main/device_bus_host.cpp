@@ -9,8 +9,14 @@ DeviceBusHost *DeviceBusHost::host;
 
 DeviceBusHost::~DeviceBusHost()
 {
+	close();
+}
+
+void DeviceBusHost::close()
+{
 	if (handle != nullptr) {
 		module->destroy(handle);
+		handle = nullptr;
 	}
 	host = nullptr;
 }

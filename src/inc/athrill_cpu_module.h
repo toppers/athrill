@@ -22,7 +22,7 @@ extern "C" {
 
 #define ATHRILL_CPU_MODULE_MAGIC 0x4D435041U
 /* Counts up with every change of this file: host and module must have the same. */
-#define ATHRILL_CPU_MODULE_ABI 6U
+#define ATHRILL_CPU_MODULE_ABI 7U
 #define ATHRILL_CPU_MODULE_SYMBOL "athrill_cpu_module"
 
 typedef struct AthrillCpuMachine AthrillCpuMachine;
@@ -94,7 +94,7 @@ typedef struct {
 	void (*set_device_bus)(AthrillCpuMachine *machine, const AthrillDeviceBusOps *ops, AthrillDeviceBus *bus);
 	/* Makes the machine ready to run. Returns an exit status. */
 	int (*start)(AthrillCpuMachine *machine);
-	/* Runs in the calling thread until the end clock, a stop or a failure. Returns an exit status. */
+	/* Runs until the end clock, a stop or a failure. In a copy, resumes at the shared time boundary. */
 	int (*run)(AthrillCpuMachine *machine);
 	/* From any thread: run() returns soon. */
 	void (*request_stop)(AthrillCpuMachine *machine);
@@ -106,6 +106,8 @@ typedef struct {
 	int (*console_input_supported)(const AthrillCpuMachine *machine);
 	/* At a boundary, returns the number of bytes accepted. */
 	uint32_t (*console_input)(AthrillCpuMachine *machine, const uint8_t *data, uint32_t size);
+	/* Before run. NULL means this machine can be copied. */
+	const char *(*copy_refusal)(const AthrillCpuMachine *machine);
 } AthrillCpuModule;
 
 typedef const AthrillCpuModule *(*AthrillCpuModuleFunction)(void);

@@ -64,6 +64,7 @@ public:
 	void set_output(FILE *console, FILE *diagnostics);
 	FILE *console_stream(uint32 channel) const;
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	const char *copy_refusal = nullptr;
 	AthrillConsoleOutput console_output = nullptr;
 	void *console_context = nullptr;
 	void set_console_log(FILE *stream) { console_log = stream; }

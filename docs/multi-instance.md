@@ -22,7 +22,7 @@ cmake --build build-armv8a --parallel
 ```
 
 Build all of them from one checkout of the core: `athrill3` refuses a module with another core version or another
-version of the interface. CPU modules are for macOS and Linux.
+version of the interface (7). CPU modules are for macOS and Linux.
 
 ## Run
 

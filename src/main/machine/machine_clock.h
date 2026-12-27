@@ -25,8 +25,15 @@ public:
 	std_bool run_parallel_round(CpuType &cpu);
 	AthrillCoreParallel *parallel = nullptr;	/* the cores have threads of their own */
 #endif
-	void reset_cores() { scheduler = {}; }
-	void start_timing() { real_time_start = std::chrono::steady_clock::now(); }
+	void reset_cores() { scheduler = {}; started = false; }
+	bool started = false;
+	void start_timing()
+	{
+		if (!started) {
+			real_time_start = std::chrono::steady_clock::now();
+			started = true;
+		}
+	}
 	void pace_real_time(uint64 clock, const CpuClock &cpu_clock);
 	void report_progress(uint64 clock, const CpuClock &cpu_clock);
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE

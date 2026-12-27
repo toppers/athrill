@@ -50,6 +50,7 @@ add_executable(athrill_physics_test athrill_physics_test.cpp ../../src/main/mach
   ../../src/lib/shared_library.c)
 foreach(test athrill_device_bus_test athrill_physics_test)
 	target_sources(${test} PRIVATE ../../src/main/test/test_file.cpp ../../src/main/test/test_run.cpp
+		../../src/main/process_copy.cpp ../../src/main/test/test_copies.cpp
 		../../src/main/test/test_report.cpp)
 	if(WIN32)
 		target_sources(${test} PRIVATE ../../src/lib/winsock_wrapper/winsock_wrapper.c)

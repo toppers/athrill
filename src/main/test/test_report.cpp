@@ -56,39 +56,12 @@ void write_record(const TestRun &run, std::ostream &out)
 }
 
 // XML 1.0 accepts UTF-8, but a console can write any byte.
-size_t xml_character(const std::string &text, size_t offset)
-{
-	unsigned char lead = text[offset];
-	if (lead < 128) {
-		return lead >= 32 || lead == '\t' || lead == '\n' || lead == '\r' ? 1 : 0;
-	}
-	if (lead < 0xC2 || lead > 0xF4) {
-		return 0;
-	}
-	size_t length = lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
-	if (text.size() - offset < length) {
-		return 0;
-	}
-	unsigned value = lead & (0x7F >> length);
-	for (size_t i = 1; i < length; i++) {
-		unsigned char byte = text[offset + i];
-		if ((byte & 0xC0) != 0x80) {
-			return 0;
-		}
-		value = (value << 6) | (byte & 0x3F);
-	}
-	if ((length == 3 && value < 0x800) || (length == 4 && value < 0x10000)
-		|| (value >= 0xD800 && value <= 0xDFFF) || value == 0xFFFE || value == 0xFFFF || value > 0x10FFFF) {
-		return 0;
-	}
-	return length;
-}
-
 std::string xml(const std::string &text)
 {
 	std::string result;
 	for (size_t i = 0; i < text.size();) {
-		size_t length = xml_character(text, i);
+		unsigned value;
+		size_t length = test_character(text, i, value);
 		if (length == 0) {
 			result += "\xEF\xBF\xBD";
 			i++;
@@ -127,41 +100,98 @@ std::string consoles(const TestRun &run)
 	return text;
 }
 
-void write_junit(std::ostream &out, const std::string &name, const std::string &time, const std::string &failure,
-	const std::string &tail)
+void write_junit(std::ostream &out, const std::vector<TestResult> &results, size_t failures)
 {
-	out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-		<< "<testsuite name=\"athrill3\" tests=\"1\" failures=\"" << !failure.empty() << "\" time=\"" << time << "\">\n"
-		<< "  <testcase name=\"" << xml(name) << "\" time=\"" << time << "\">\n";
-	if (!failure.empty()) {
-		out << "    <failure message=\"" << xml(failure) << "\">" << xml(tail) << "</failure>\n";
+	uint64_t total = 0;
+	for (const auto &result : results) {
+		total += result.time;
 	}
-	out << "  </testcase>\n</testsuite>\n";
+	out << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+		<< "<testsuite name=\"athrill3\" tests=\"" << results.size() << "\" failures=\"" << failures
+		<< "\" time=\"" << seconds(total) << "\">\n";
+	for (const auto &result : results) {
+		out << "  <testcase name=\"" << xml(result.name) << "\" time=\"" << seconds(result.time) << "\">\n";
+		if (!result.failure.empty()) {
+			out << "    <failure message=\"" << xml(result.failure) << "\">" << xml(result.tail) << "</failure>\n";
+		}
+		out << "  </testcase>\n";
+	}
+	out << "</testsuite>\n";
 }
+}
+
+TestResult test_result(const TestRun &run, const std::string &name)
+{
+	TestResult result;
+	result.name = name;
+	if (run.selected() != nullptr) {
+		result.name += ": " + run.selected()->name;
+	}
+	result.time = run.time();
+	if (run.failure().empty()) {
+		result.summary = "PASS " + result.name + ": " + std::to_string(run.completed()) + " steps, "
+			+ seconds(result.time) + " s of virtual time\n";
+	}
+	else {
+		result.failure = result.name + ":";
+		if (const auto *step = run.failed_step()) {
+			result.failure += std::to_string(step->line) + ": " + step->source + ":";
+		}
+		result.failure += " " + run.failure() + " (virtual time " + seconds(result.time) + " s)";
+		result.tail = consoles(run);
+		result.summary = "FAIL " + result.failure + '\n' + result.tail;
+	}
+	std::ostringstream record;
+	write_record(run, record);
+	result.record = record.str();
+	return result;
+}
+
+int test_report(const std::vector<TestResult> &results, const std::string &name, std::ostream &summary,
+	std::ostream *record, std::ostream *junit)
+{
+	size_t failures = 0;
+	for (const auto &result : results) {
+		summary << result.summary;
+		if (!result.failure.empty()) {
+			failures++;
+		}
+		if (record != nullptr) {
+			*record << "== " << result.name.substr(name.size() + 2) << '\n' << result.record;
+		}
+	}
+	if (failures == 0) {
+		summary << "PASS " << name << ": ";
+	}
+	else {
+		summary << "FAIL " << name << ": " << failures << " of ";
+	}
+	summary << results.size() << " tests\n";
+	if (junit != nullptr) {
+		write_junit(*junit, results, failures);
+	}
+	return failures == 0 ? 0 : 1;
 }
 
 void test_report(const TestRun &run, const std::string &name, std::ostream &summary,
 	std::ostream *record, std::ostream *junit)
 {
-	const std::string time = seconds(run.time());
-	std::string failure;
-	std::string tail;
-	if (run.failure().empty()) {
-		summary << "PASS " << name << ": " << run.completed() << " steps, " << time << " s of virtual time\n";
-	}
-	else {
-		failure = name + ":";
-		if (const auto *step = run.failed_step()) {
-			failure += std::to_string(step->line) + ": " + step->source + ":";
-		}
-		failure += " " + run.failure() + " (virtual time " + time + " s)";
-		tail = consoles(run);
-		summary << "FAIL " << failure << '\n' << tail;
-	}
+	auto result = test_result(run, name);
+	summary << result.summary;
 	if (record != nullptr) {
-		write_record(run, *record);
+		*record << result.record;
 	}
 	if (junit != nullptr) {
-		write_junit(*junit, name, time, failure, tail);
+		std::vector<TestResult> results;
+		if (run.selected() == nullptr && !run.file.tests.empty()) {
+			for (const auto &test : run.file.tests) {
+				result.name = name + ": " + test.name;
+				results.push_back(result);
+			}
+		}
+		else {
+			results.push_back(std::move(result));
+		}
+		write_junit(*junit, results, results.front().failure.empty() ? 0 : results.size());
 	}
 }

@@ -683,15 +683,13 @@ template <std_bool (*step)(MachineClock &, CpuType &, const CpuClock &, int,
 static void cpuemu_run(MachineClock &clock, CpuType &cpu, int core_id_num,
 	const DbgCpuCallbackFuncEnableType &debug_options, SymbolState *symbols);
 
-void *cpuemu_thread_run(void* arg)
+static void configure_cpu(MachineClock &clock, MachineConfig &config, CpuType &cpu, int core_id_num)
 {
-	auto &machine = AthrillMachine::current();
-	auto &cpu = machine.cpu();
-	const int core_id_num = (int)cpu.core_id_num;
-	auto &clock = machine.clock;
 	auto &device_clock = clock.device_clock;
-	auto &config = machine.config;
 	auto &debug_options = config.debug_options;
+#ifndef ATHRILL_ENABLE_PARALLEL_CORES
+	(void)cpu;
+#endif
 	int core_id;
 
 	debug_options.enable_bt = TRUE;
@@ -739,6 +737,19 @@ void *cpuemu_thread_run(void* arg)
 	}
 #endif
 	config.set_debug_romdata();
+}
+
+void *cpuemu_thread_run(void* arg)
+{
+	auto &machine = AthrillMachine::current();
+	auto &cpu = machine.cpu();
+	const int core_id_num = (int)cpu.core_id_num;
+	auto &clock = machine.clock;
+	auto &config = machine.config;
+	auto &debug_options = config.debug_options;
+	if (!clock.started) {
+		configure_cpu(clock, config, cpu, core_id_num);
+	}
 
 	/*
 	 * SIGTERM is handled here, between two steps, so that the external

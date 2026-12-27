@@ -55,7 +55,8 @@ send "x"
 		"wait \"\\q\"", "wait \"x\" for 2s", "never \"x\" within 2s", "send \"x\" more", "wait \"x\" within",
 		"pause -1s", "limit 1.5s", "pause 1", "limit 2m", "limit 18446744073709551615s", "pause 1s more",
 		"b: wait \"x\"", "a: limit 1s", "a: pause 1ms", "a:", "machine b x\nwait \"x\"",
-		"pause 1s\nmachine b x"
+		"pause 1s\nmachine b x", "test \"\"", "test \"x\\n\"", "test \"x\\t\"", "test \"\\xFF\"", "test \"\\x7F\"", "test \"\\xC2\\x85\"", "test \"x\" extra",
+		"test \"x\"\ntest \"y\"", "test \"x\"\nmachine b x"
 	};
 	for (const auto *line : bad) {
 		std::istringstream input(std::string("# comment\nmachine a x\n") + line);
@@ -82,6 +83,47 @@ void write(TestRun &run, size_t machine, uint64_t ns, const std::string &text)
 }
 
 constexpr uint64_t ms = 1000000;
+
+void cases()
+{
+	auto file = parse(R"(machine a x
+limit 1ms
+never "bad"
+test "first"
+pause 1ms
+test "next"
+wait "ok"
+)");
+	check(file.tests[0].first == 2 && file.tests[0].end == 3 && file.tests[1].end == 4, "ranges");
+	TestRun start(file, true);
+	check(!start.boundary({ms}, {}) && start.at_point() && start.completed() == 2, "point");
+	TestRun first(start);
+	check(!first.select(file.tests[0], {}) && first.boundary({2 * ms}, {}) && first.completed() == 3, "first");
+	TestRun next(start);
+	check(!next.select(file.tests[1], {}) && next.boundary({2 * ms}, {}) &&
+		next.failure() == "not seen within 1 ms", "common limit");
+	TestRun watched(start);
+	watched.select(file.tests[1], {});
+	write(watched, 0, ms + 1, "bad ok");
+	check(watched.boundary({2 * ms}, {}) && watched.failed_step()->line == 3, "common never");
+	TestRun only(file, true, &file.tests[1]);
+	only.boundary({ms}, {});
+	only.boundary({2 * ms}, {});
+	auto result = test_result(next, "a.test");
+	check(result.record == test_result(only, "a.test").record, "same record");
+	std::ostringstream summary, record, junit;
+	check(test_report({test_result(first, "a.test"), result}, "a.test", summary, &record, &junit) == 1
+		&& summary.str().find("FAIL a.test: 1 of 2 tests") != std::string::npos
+		&& record.str().find("== next\n" + result.record) != std::string::npos
+		&& junit.str().find("tests=\"2\" failures=\"1\" time=\"0.004\"") != std::string::npos, "reports");
+	auto empty = parse("machine a x\ntest \"a\"\npause 0ms");
+	TestRun ended(empty);
+	ended.ended(0, 0);
+	ended.finish(false);
+	check(!ended.at_point() && ended.failure() == "all machines have ended", "no machines left at the point");
+	TestRun immediate(empty);
+	check(!immediate.boundary({ms}, {}) && immediate.at_point() && immediate.select(empty.tests[0], {}), "no start");
+}
 
 void waits()
 {
@@ -183,6 +225,7 @@ struct AthrillCpuMachine {
 	AthrillConsoleOutput output = nullptr;
 	void *console = nullptr;
 	std::string input;
+	uint64_t now = 0;
 	std::atomic<bool> stopped{false};
 };
 
@@ -207,7 +250,7 @@ int run(AthrillCpuMachine *machine)
 			machine->output(machine->console, {time}, c);
 		}
 	};
-	for (uint64_t now = 0; now < 10 * ms; now += ms) {
+	for (auto &now = machine->now; now < 10 * ms; now += ms) {
 		std::this_thread::sleep_for(std::chrono::microseconds(random() % 100));
 		machine->gate(machine->context, {now});
 		if (machine->stopped) {
@@ -250,6 +293,7 @@ const AthrillCpuModule module = {
 		m->input.append(reinterpret_cast<const char *>(bytes), size);
 		return size;
 	},
+	[](const AthrillCpuMachine *) -> const char * { return nullptr; },
 };
 
 void repeat()
@@ -291,6 +335,7 @@ int main(int argc, const char *argv[])
 		return run_test_file(argc, argv);
 	}
 	parser();
+	cases();
 	waits();
 	never();
 	ends();

@@ -169,6 +169,7 @@ const AthrillCpuModule module = {
 	set_console_output,
 	console_input_supported,
 	console_input,
+	[](const AthrillCpuMachine *machine) { return machine->group.machine->copy_refusal; },
 };
 }
 

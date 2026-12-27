@@ -82,7 +82,7 @@ void destroy(AthrillCpuMachine *machine) { delete machine; }
 const AthrillCpuModule module = {
 	ATHRILL_CPU_MODULE_MAGIC, ATHRILL_CPU_MODULE_ABI, ATHRILL_CORE_VERSION, "counter", "test", 32,
 	create, console_mode, load, enable_console, set_time_gate, set_device_bus, start, run, request_stop, destroy,
-	nullptr, nullptr, nullptr,
+	nullptr, nullptr, nullptr, nullptr,
 };
 
 int athrill3(std::vector<const char *> words)

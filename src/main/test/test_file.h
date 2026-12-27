@@ -23,12 +23,22 @@ struct TestStep {
 	bool timed = false;
 };
 
+struct TestCase {
+	std::string name;
+	size_t first;
+	size_t end;
+};
+
 struct TestFile {
 	std::vector<std::string> options;
 	std::vector<TestMachine> machines;
 	std::vector<TestStep> steps;
+	std::vector<TestCase> tests;
 
 	bool read(std::istream &input, std::string &error);
 };
+
+// A UTF-8 character allowed in XML 1.0. Returns its byte count or zero.
+size_t test_character(const std::string &text, size_t offset, unsigned &value);
 
 #endif

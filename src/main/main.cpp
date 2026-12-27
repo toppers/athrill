@@ -134,6 +134,8 @@ int main(int argc, const char *argv[])
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--test") == 0 || strncmp(argv[i], "--test=", 7) == 0
 			|| strcmp(argv[i], "--record") == 0 || strncmp(argv[i], "--record=", 9) == 0
+			|| strcmp(argv[i], "--jobs") == 0 || strncmp(argv[i], "--jobs=", 7) == 0
+			|| strcmp(argv[i], "--only") == 0 || strncmp(argv[i], "--only=", 7) == 0
 			|| strcmp(argv[i], "--junit") == 0 || strncmp(argv[i], "--junit=", 8) == 0) {
 			return run_test_file(argc, argv);
 		}
@@ -195,7 +197,7 @@ int main(int argc, const char *argv[])
 		std::cout << ' ' << std::left << std::setw(30) << "--disable-conductor" << std::right << " : use an external Hakoniwa conductor.\n";
 		std::cout << ' ' << std::left << std::setw(30) << "--real-sleep-msec <msec>" << std::right << " : sleep <msec> of wall-clock time after every <msec> of simulated time (default: no sleep).\n";
 		if (machine_groups_supported()) {
-			std::cout << "Usage:athrill3 --test <file> [--record <file>] [--junit <file>]\n"
+			std::cout << "Usage:athrill3 --test <file> [--record <file>] [--junit <file>] [--jobs <n>] [--only <name>]\n"
 				"  Run a console test, optionally saving its record and JUnit result. Each option also accepts =.\n";
 			std::cout << "Usage:athrill3 [--max-delay-usec <usec>] "
 #ifndef _WIN32
