@@ -22,10 +22,11 @@ extern "C" {
 
 #define ATHRILL_CPU_MODULE_MAGIC 0x4D435041U
 /* Counts up with every change of this file: host and module must have the same. */
-#define ATHRILL_CPU_MODULE_ABI 5U
+#define ATHRILL_CPU_MODULE_ABI 6U
 #define ATHRILL_CPU_MODULE_SYMBOL "athrill_cpu_module"
 
 typedef struct AthrillCpuMachine AthrillCpuMachine;
+typedef void (*AthrillConsoleOutput)(void *context, AthrillSimTime time, uint8_t data);
 
 typedef enum {
 	ATHRILL_CONSOLE_DEFAULT,
@@ -99,6 +100,12 @@ typedef struct {
 	void (*request_stop)(AthrillCpuMachine *machine);
 	/* After run() has returned, or without it. */
 	void (*destroy)(AthrillCpuMachine *machine);
+	/* After load, before start. Receives every console byte in the machine's thread. */
+	void (*set_console_output)(AthrillCpuMachine *machine, AthrillConsoleOutput output, void *context);
+	/* After start, before run. */
+	int (*console_input_supported)(const AthrillCpuMachine *machine);
+	/* At a boundary, returns the number of bytes accepted. */
+	uint32_t (*console_input)(AthrillCpuMachine *machine, const uint8_t *data, uint32_t size);
 } AthrillCpuModule;
 
 typedef const AthrillCpuModule *(*AthrillCpuModuleFunction)(void);

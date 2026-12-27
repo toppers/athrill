@@ -173,6 +173,11 @@ int athrill_machine_console_write(void *machine, unsigned int channel, unsigned 
 		fputc(data, log);
 		fflush(log);
 	}
+	if (endpoint->console_output != nullptr) {
+		const CpuClock clock(endpoint->cpu().cpu_freq);
+		endpoint->console_output(endpoint->console_context, clock.time_of(endpoint->clock.device_clock.clock), data);
+		return 0;
+	}
 #endif
 	FILE *stream = endpoint->console_stream(channel);
 #if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
