@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "machine_clock.h"
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+#include "athrill_cpu_module.h"
+#endif
 #include "console_endpoint.h"
 #include "machine_config.h"
 
@@ -61,6 +64,8 @@ public:
 	void set_output(FILE *console, FILE *diagnostics);
 	FILE *console_stream(uint32 channel) const;
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
+	AthrillConsoleOutput console_output = nullptr;
+	void *console_context = nullptr;
 	void set_console_log(FILE *stream) { console_log = stream; }
 	FILE *console_log_stream() const { return console_log; }
 #endif

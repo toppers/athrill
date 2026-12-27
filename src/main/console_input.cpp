@@ -75,7 +75,7 @@ void ConsoleInputQueue::start_process()
 	osdep_thread_detach(thread);
 }
 
-#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 uint32 ConsoleInputQueue::available() const
 {
 	return ring_capacity - (ring_write.load(std::memory_order_relaxed) - ring_read.load(std::memory_order_acquire));
@@ -97,6 +97,16 @@ uint32 ConsoleInputQueue::enqueue(const uint8 *data, uint32 size)
 	return size;
 }
 
+uint32 ConsoleInputQueue::enqueue_for_test(const ConsoleInputBuffer &buffer, const uint8 *data, uint32 size)
+{
+	// The next drain stamps the entire ring into the buffer.
+	const uint32 queued = ring_capacity - available();
+	const uint32 space = CONSOLE_INPUT_CAPACITY - buffer.count;
+	return enqueue(data, std::min(size, space > queued ? space - queued : 0U));
+}
+#endif
+
+#if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
 void ConsoleInputQueue::read_group(ConsoleEndpoint *endpoint)
 {
 	if (endpoint == nullptr) {

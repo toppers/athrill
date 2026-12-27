@@ -16,9 +16,12 @@ public:
 	void drain(ConsoleInputBuffer *buffer, uint64 clock);
 #if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
 	void start_group(ConsoleEndpoint *endpoint);
+	void stop_group();
+#endif
+#ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	uint32 available() const;
 	uint32 enqueue(const uint8 *data, uint32 size);
-	void stop_group();
+	uint32 enqueue_for_test(const ConsoleInputBuffer &buffer, const uint8 *data, uint32 size);
 #endif
 
 private:

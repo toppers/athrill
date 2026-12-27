@@ -1,0 +1,3 @@
+DEVICE_CPU_FREQ 216
+DEBUG_FUNC_ENABLE_SKIP_CLOCK 1
+DEVICE_CONFIG_DEVICE_TREE ../../../athrill-device/boards/pixhawk4/pixhawk4.dtb

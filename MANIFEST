@@ -23,6 +23,10 @@ command/remote/remote_cui_client/main.c
 config/hakoniwa/athrill-pdudef.json
 docs/configuration.md
 docs/console-input.md
+docs/test-files.md
+examples/test-files/linux.txt
+examples/test-files/stm32.txt
+examples/test-files/two.test
 src/bus/bus.c
 src/bus/bus.h
 src/cpu/cpu.h
@@ -259,6 +263,12 @@ src/main/option/argument_parser.c
 src/main/option/argument_parser.h
 src/main/option/option.c
 src/main/option/option.h
+src/main/test/test_file.cpp
+src/main/test/test_file.h
+src/main/test/test_report.cpp
+src/main/test/test_report.h
+src/main/test/test_run.cpp
+src/main/test/test_run.h
 src/osdep/osdep.h
 src/osdep/osdep_thread.h
 src/osdep/posix/osdep_posix.c
@@ -269,4 +279,7 @@ test/console_input_buffer_test.c
 test/console_input_buffer_test.sh
 test/malformed_elf_test.py
 test/symbol_lookup_test.c
+test/test_files/CMakeLists.txt
+test/test_files/reports.py
+test/test_files/test_files.cpp
 tools/check-config-docs.sh

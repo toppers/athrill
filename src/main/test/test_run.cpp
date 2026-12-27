@@ -1,0 +1,280 @@
+#include "test_run.h"
+
+#include <algorithm>
+#include <iterator>
+
+namespace {
+using Kind = TestStep::Kind;
+
+std::string duration(uint64_t ns)
+{
+	if (ns % 1000000000 == 0) {
+		return std::to_string(ns / 1000000000) + " s";
+	}
+	if (ns % 1000000 == 0) {
+		return std::to_string(ns / 1000000) + " ms";
+	}
+	return std::to_string(ns / 1000) + " us";
+}
+}
+
+TestRun::TestRun(const TestFile &file, bool record)
+	: file(file), consoles(file.machines.size()), recording(record)
+{
+}
+
+// Only the machine's own thread writes its console between boundaries.
+void TestRun::output(size_t machine, AthrillSimTime time, uint8_t data)
+{
+	if (done) {
+		return;
+	}
+	auto &console = consoles[machine];
+	console.last = time.ns;
+	if (data != '\r') {
+		console.output += static_cast<char>(data);
+	}
+	if (data != '\n') {
+		console.line += static_cast<char>(data);
+		return;
+	}
+
+	// The end of a line is mostly "\r\n".
+	while (console.line.size() > console.recorded && console.line.back() == '\r') {
+		console.line.pop_back();
+	}
+	console.history.push_back(console.line);
+	if (console.history.size() > 20) {
+		console.history.pop_front();
+	}
+	if (recording) {
+		console.lines.push_back({time.ns, machine, TestEvent::Kind::line, console.line.substr(console.recorded)});
+	}
+	console.line.clear();
+	console.recorded = 0;
+}
+
+void TestRun::ended(size_t machine, int status)
+{
+	consoles[machine].ended = true;
+	consoles[machine].status = status;
+}
+
+void TestRun::flush(size_t machine)
+{
+	auto &console = consoles[machine];
+	if (console.line.size() > console.recorded && recording) {
+		console.lines.push_back({console.last, machine, TestEvent::Kind::line, console.line.substr(console.recorded)});
+	}
+}
+
+void TestRun::log(size_t machine, TestEvent::Kind kind, const std::string &text)
+{
+	if (recording) {
+		record.push_back({now, machine, kind, text});
+	}
+}
+
+bool TestRun::fail(const std::string &message, const TestStep *step)
+{
+	reason = message;
+	failed = step;
+	return true;
+}
+
+bool TestRun::check_never()
+{
+	for (auto &watch : watches) {
+		const auto &step = *watch.step;
+		const auto &text = consoles[step.machine].output;
+		if (text.find(step.text, watch.start) != text.npos) {
+			return fail("text came while running " + file.steps[index].source, &step);
+		}
+		// Only a prefix of the pattern can still match across this boundary.
+		if (text.size() - watch.start >= step.text.size()) {
+			watch.start = text.size() - step.text.size() + 1;
+		}
+	}
+	return false;
+}
+
+bool TestRun::advance(const Send &send)
+{
+	const auto &step = file.steps[index];
+	auto &console = consoles[step.machine];
+	switch (step.kind) {
+	case Kind::limit:
+		limit = step.duration;
+		return true;
+	case Kind::pause:
+		return now - start >= step.duration;
+	case Kind::never:
+		if (watches.empty() || watches.back().step != &step) {
+			watches.push_back({&step, console.output.size()});
+		}
+		if (!step.timed) {
+			return true;
+		}
+		if (now - start < step.duration) {
+			return false;
+		}
+		watches.pop_back();
+		return true;
+	case Kind::wait: {
+		size_t found = console.output.find(step.text, console.cursor);
+		if (found != console.output.npos) {
+			console.cursor = found + step.text.size();
+			return true;
+		}
+		// A later wait may start anywhere after the last match. This wait only needs the possible prefix.
+		if (console.output.size() - console.cursor >= step.text.size()) {
+			console.cursor = console.output.size() - step.text.size() + 1;
+		}
+		uint64_t timeout = step.timed ? step.duration : limit;
+		if (now - start >= timeout) {
+			fail("not seen within " + duration(timeout), &step);
+		}
+		return false;
+	}
+	case Kind::send: {
+		if (console.ended || !send) {
+			return false;
+		}
+		const auto *bytes = reinterpret_cast<const uint8_t *>(step.text.data() + sent);
+		const auto size = static_cast<uint32_t>(std::min<size_t>(UINT32_MAX, step.text.size() - sent));
+		uint32_t count = send(step.machine, bytes, size);
+		if (count != 0) {
+			flush(step.machine);
+			console.recorded = console.line.size();
+			log(step.machine, TestEvent::Kind::input, step.text.substr(sent, count));
+			sent += count;
+		}
+		return sent == step.text.size();
+	}
+	}
+	return false;
+}
+
+bool TestRun::run(const Send &send, bool final)
+{
+	if (!started) {
+		start = now;
+		started = true;
+	}
+	const auto *current = index < file.steps.size() ? &file.steps[index] : nullptr;
+	for (size_t i = 0; i < consoles.size(); i++) {
+		if (consoles[i].status != 0) {
+			return fail(file.machines[i].name + " stopped with status " + std::to_string(consoles[i].status), current);
+		}
+	}
+	if (check_never()) {
+		return true;
+	}
+	while (index < file.steps.size()) {
+		const auto &step = file.steps[index];
+		if (!advance(send)) {
+			if (!reason.empty()) {
+				return true;
+			}
+			if (step.kind != Kind::pause && consoles[step.machine].ended) {
+				return fail(file.machines[step.machine].name + " has ended", &step);
+			}
+			return final && fail("all machines have ended", &step);
+		}
+		log(consoles.size(), TestEvent::Kind::step, std::to_string(step.line) + ": " + step.source);
+		index++;
+		start = now;
+		sent = 0;
+	}
+	return true;
+}
+
+void TestRun::trim_output()
+{
+	for (size_t i = 0; i < consoles.size(); i++) {
+		auto &console = consoles[i];
+		size_t used = console.cursor;
+		for (const auto &watch : watches) {
+			if (watch.step->machine == i) {
+				used = std::min(used, watch.start);
+			}
+		}
+		if (used != 0) {
+			console.output.erase(0, used);
+			console.cursor -= used;
+			for (auto &watch : watches) {
+				if (watch.step->machine == i) {
+					watch.start -= used;
+				}
+			}
+		}
+	}
+}
+
+void TestRun::close()
+{
+	done = true;
+	if (index < file.steps.size()) {
+		const auto &step = file.steps[index];
+		log(consoles.size(), TestEvent::Kind::step, std::to_string(step.line) + ": " + step.source + " (failed)");
+	}
+	for (size_t i = 0; i < consoles.size(); i++) {
+		flush(i);
+		auto &lines = consoles[i].lines;
+		record.insert(record.end(), std::make_move_iterator(lines.begin()), std::make_move_iterator(lines.end()));
+		lines.clear();
+	}
+	std::stable_sort(record.begin(), record.end(), [](const TestEvent &a, const TestEvent &b) {
+		if (a.time != b.time) {
+			return a.time < b.time;
+		}
+		// At one time the consoles come first. Steps and inputs keep the order in which they were done.
+		const bool a_line = a.kind == TestEvent::Kind::line;
+		const bool b_line = b.kind == TestEvent::Kind::line;
+		return a_line != b_line ? a_line : (a_line && a.machine < b.machine);
+	});
+}
+
+bool TestRun::boundary(AthrillSimTime time, const Send &send)
+{
+	if (!done) {
+		now = time.ns;
+		if (run(send, false)) {
+			close();
+		}
+		else {
+			trim_output();
+		}
+	}
+	return done;
+}
+
+void TestRun::finish(bool interrupted)
+{
+	if (done) {
+		return;
+	}
+	for (const auto &console : consoles) {
+		now = std::max(now, console.last);
+	}
+	if (interrupted) {
+		fail("interrupted", index < file.steps.size() ? &file.steps[index] : nullptr);
+	}
+	else {
+		run({}, true);
+	}
+	close();
+}
+
+std::string TestRun::tail(size_t machine) const
+{
+	const auto &console = consoles[machine];
+	std::string text;
+	for (const auto &line : console.history) {
+		text += line + '\n';
+	}
+	if (!console.line.empty() && console.history.size() == 20) {
+		text.erase(0, console.history.front().size() + 1);
+	}
+	return text + console.line;
+}

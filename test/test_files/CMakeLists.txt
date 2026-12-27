@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16)
+project(athrill_test_files LANGUAGES C CXX)
+find_package(Threads REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+enable_testing()
+
+set(main ../../src/main)
+add_executable(test_files test_files.cpp
+  ${main}/test/test_file.cpp ${main}/test/test_run.cpp ${main}/test/test_report.cpp
+  ${main}/machine_modules.cpp ${main}/machine_cli.cpp ${main}/athrill_conductor.cpp
+  ${main}/device_bus_host.cpp ${main}/physics_host.cpp ../../src/lib/shared_library.c)
+target_compile_features(test_files PRIVATE cxx_std_17)
+target_include_directories(test_files PRIVATE ${main} ../../src/inc ../../src/lib)
+target_link_libraries(test_files PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+target_compile_definitions(test_files PRIVATE ATHRILL_ENABLE_MULTI_INSTANCE ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
+if(WIN32)
+  target_sources(test_files PRIVATE ../../src/lib/winsock_wrapper/winsock_wrapper.c)
+  target_link_libraries(test_files PRIVATE ws2_32)
+else()
+  target_compile_options(test_files PRIVATE -Wall -Wextra)
+  target_sources(test_files PRIVATE ${main}/console_server.cpp)
+endif()
+add_test(NAME test_files COMMAND test_files)
+set_tests_properties(test_files PROPERTIES ENVIRONMENT "ATHRILL_TEST_WORD=two words")
+add_test(NAME test_reports COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/reports.py $<TARGET_FILE:test_files>)
+set_tests_properties(test_files test_reports PROPERTIES TIMEOUT 60)

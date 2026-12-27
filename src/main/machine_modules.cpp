@@ -23,6 +23,7 @@
 #include "athrill_version.h"
 #include "device_bus_host.h"
 #include "physics_host.h"
+#include "test/test_run.h"
 #ifndef _WIN32
 #include "console_server.h"
 #endif
@@ -47,6 +48,8 @@ struct Machine {
 	const AthrillCpuModule *module = nullptr;
 	AthrillCpuMachine *handle = nullptr;
 	int status = 0;
+	TestRun *test = nullptr;
+	size_t index = 0;
 
 	Machine() = default;
 	Machine(const Machine &) = delete;
@@ -82,6 +85,8 @@ struct SharedTime {
 struct Shared {
 	DeviceBusHost bus;
 	PhysicsHost physics;
+	TestRun *test = nullptr;
+	Machines *machines = nullptr;
 	bool module_options = false;
 	unsigned console_port = 0;
 #ifndef _WIN32
@@ -286,6 +291,14 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, S
 		std::fputs("ERROR: --physics-cycle-usec needs --physics\n", stderr);
 		return false;
 	}
+	if (shared.test != nullptr && machines.size() != shared.test->file.machines.size()) {
+		std::fputs("ERROR: give each option its value before the next machine\n", stderr);
+		return false;
+	}
+	if (shared.test != nullptr && time.max_delay_us == 0) {
+		std::fputs("ERROR: --test requires a positive --max-delay-usec\n", stderr);
+		return false;
+	}
 	if (machines.empty() && shared.console_port != 0) {
 		std::fputs("ERROR: --console-port requires --machine\n", stderr);
 	}
@@ -364,6 +377,25 @@ void work(void *context, AthrillSimTime boundary)
 
 	shared->bus.work(boundary);
 	shared->physics.work(boundary);
+	if (shared->test == nullptr) {
+		return;
+	}
+	auto &machines = *shared->machines;
+	auto send = [&](size_t i, const uint8_t *data, uint32_t size) {
+		auto &machine = machines[i];
+		return machine.module->console_input(machine.handle, data, size);
+	};
+	if (shared->test->boundary(boundary, send)) {
+		for (auto &machine : machines) {
+			machine.module->request_stop(machine.handle);
+		}
+	}
+}
+
+void output(void *context, AthrillSimTime time, uint8_t data)
+{
+	auto &machine = *static_cast<Machine *>(context);
+	machine.test->output(machine.index, time, data);
 }
 
 // All machines are ready before the first one runs, and all options are read before a program is loaded. Returns an exit
@@ -385,9 +417,13 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 		machine.handle = machine.module->create(static_cast<int>(machine.args.size()), machine.args.data(),
 			static_cast<uint32_t>(i), &status);
 		if (machine.handle == nullptr) {
-			return status;
+			return status == 0 ? 1 : status;
 		}
 		const auto mode = machine.module->console_mode(machine.handle);
+		if (shared.test != nullptr && (mode != ATHRILL_CONSOLE_DEFAULT || machine.module->set_console_output == nullptr)) {
+			std::fprintf(stderr, "ERROR: machine group %zu: --test requires a CPU with console output and no --console\n", i);
+			return 1;
+		}
 		if (mode == ATHRILL_CONSOLE_TCP && shared.console_port == 0) {
 			std::fprintf(stderr, "ERROR: machine group %zu: --console tcp requires --console-port\n", i);
 			return 1;
@@ -407,6 +443,11 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 
 		if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
 			return status;
+		}
+		if (shared.test != nullptr) {
+			machine.test = shared.test;
+			machine.index = i;
+			machine.module->set_console_output(machine.handle, output, &machine);
 		}
 #ifndef _WIN32
 		if (shared.console_port != 0) {
@@ -436,6 +477,20 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 			return status;
 		}
 	}
+	if (shared.test != nullptr && !interrupted.load(std::memory_order_relaxed)) {
+		for (const auto &step : shared.test->file.steps) {
+			if (step.kind != TestStep::Kind::send) {
+				continue;
+			}
+			auto &machine = machines[step.machine];
+			if (machine.module->console_input == nullptr || machine.module->console_input_supported == nullptr
+				|| !machine.module->console_input_supported(machine.handle)) {
+				std::fprintf(stderr, "ERROR: line %zu: %s has no console input, remove send or configure a console\n",
+					step.line, shared.test->file.machines[step.machine].name.c_str());
+				return 1;
+			}
+		}
+	}
 	return interrupted.load(std::memory_order_relaxed) || (bus.ready() && shared.physics.ready()) ? 0 : 1;
 }
 
@@ -461,6 +516,9 @@ int run(Machines &machines, const SharedTime &time)
 		for (size_t i = 0; i < machines.size(); i++) {
 			threads.emplace_back([&machine = machines[i], &time, &finished, i] {
 				machine.status = machine.module->run(machine.handle);
+				if (machine.test != nullptr) {
+					machine.test->ended(i, machine.status);
+				}
 				if (time.conductor != nullptr) {
 					time.module->leave(time.conductor, static_cast<uint32_t>(i));
 				}
@@ -482,6 +540,14 @@ int run(Machines &machines, const SharedTime &time)
 	}
 	for (auto &thread : threads) {
 		thread.join();
+	}
+	if (machines.front().test != nullptr) {
+		if (status != 0) {
+			return 2;
+		}
+		auto &test = *machines.front().test;
+		test.finish(interrupted.load(std::memory_order_relaxed));
+		return test.failure().empty() ? 0 : 1;
 	}
 	if (interrupted.load(std::memory_order_relaxed)) {
 		return 0;
@@ -513,35 +579,53 @@ void *load_module_symbol(const std::string &path, const char *symbol)
 	return address;
 }
 
-int run_machine_modules(int argc, const char *argv[])
+int run_machine_modules(int argc, const char *argv[], TestRun *test)
 {
 	Shared shared;
 	SharedTime time;
 	std::deque<TimeClient> clients;
 	Machines machines;
 
+	shared.test = test;
+	shared.machines = &machines;
+	std::vector<const char *> words;
+	if (test != nullptr) {
+		words.push_back("athrill3");
+		for (const auto &option : test->file.options) {
+			words.push_back(option.c_str());
+		}
+		for (const auto &machine : test->file.machines) {
+			words.push_back("--machine");
+			for (const auto &word : machine.words) {
+				words.push_back(word.c_str());
+			}
+		}
+		argc = static_cast<int>(words.size());
+		argv = words.data();
+	}
+	const int error = test != nullptr ? 2 : 1;
 	shared.module_options = has_module_options(argc, argv);
-	if (shared.module_options) {
+	if (shared.module_options || test != nullptr) {
 		time.max_delay_us = 1000;
 	}
 	if (!parse(argc, argv, machines, time, shared)) {
-		return shared.module_options ? usage() : 1;
+		return test != nullptr ? 2 : (shared.module_options ? usage() : 1);
 	}
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install the signal handlers\n", stderr);
-		return 1;
+		return error;
 	}
 #ifdef _WIN32
 	winsock_init();
 #endif
-	if (!load_modules(machines) || !load_time(time, machines.size(), shared.is_used())) {
-		return 1;
+	if (!load_modules(machines) || !load_time(time, machines.size(), shared.is_used() || test != nullptr)) {
+		return error;
 	}
 	const uint64_t window_ns = (time.conductor != nullptr) ? time.max_delay_us * 1000U : 0U;
 	if (!shared.bus.load(machines.size(), window_ns) || !shared.physics.load(window_ns)) {
-		return 1;
+		return error;
 	}
-	if (shared.is_used() && time.conductor != nullptr) {
+	if ((shared.is_used() || test != nullptr) && time.conductor != nullptr) {
 		time.module->set_boundary(time.conductor, work, &shared);
 	}
 	for (size_t i = 0; time.conductor != nullptr && i < machines.size(); i++) {
@@ -549,13 +633,13 @@ int run_machine_modules(int argc, const char *argv[])
 	}
 	int status = create(machines, clients, shared);
 	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
-		return status;
+		return test != nullptr ? 2 : status;
 	}
 #ifndef _WIN32
 	if (shared.console_port != 0) {
 		ConsoleServer server(std::move(shared.consoles));
 		if (!server.start(shared.console_port)) {
-			return 1;
+			return error;
 		}
 		return run(machines, time);
 	}

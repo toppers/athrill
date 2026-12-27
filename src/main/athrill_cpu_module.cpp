@@ -7,6 +7,8 @@
 
 #include "athrill_version.h"
 #include "machine_group.h"
+#include "athrill_machine_thread.h"
+#include "target_console_input.h"
 
 struct AthrillCpuMachine {
 	MachineGroup group;
@@ -127,6 +129,26 @@ void destroy(AthrillCpuMachine *machine)
 	delete machine;
 }
 
+void set_console_output(AthrillCpuMachine *machine, AthrillConsoleOutput output, void *context)
+{
+	machine->group.machine->console_output = output;
+	machine->group.machine->console_context = context;
+}
+
+int console_input_supported(const AthrillCpuMachine *machine)
+{
+	void *previous = athrill_exchange_thread_machine(machine->group.machine.get());
+	int supported = target_console_input_supported();
+	athrill_exchange_thread_machine(previous);
+	return supported;
+}
+
+uint32_t console_input(AthrillCpuMachine *machine, const uint8_t *data, uint32_t size)
+{
+	auto &clock = machine->group.machine->clock;
+	return clock.console_pending.enqueue_for_test(clock.console_input, data, size);
+}
+
 const AthrillCpuModule module = {
 	ATHRILL_CPU_MODULE_MAGIC,
 	ATHRILL_CPU_MODULE_ABI,
@@ -144,6 +166,9 @@ const AthrillCpuModule module = {
 	run,
 	request_stop,
 	destroy,
+	set_console_output,
+	console_input_supported,
+	console_input,
 };
 }
 
