@@ -79,4 +79,4 @@ cmake --build athrill-target-v850e2m/build
 
 # License
 -------
-Athrill is licensed under the TOPPERS License Agreement (http://www.toppers.jp/en/license.html).
+Athrill は TOPPERS ライセンスで公開しています。著作権表示と全文は [LICENSE](LICENSE) にあります。

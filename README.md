@@ -87,4 +87,4 @@ Running `athrill3` without arguments displays its usage:
 
 # License
 -------
-Athrill is licensed under the TOPPERS License Agreement (http://www.toppers.jp/en/license.html).
+Athrill is licensed under the TOPPERS License Agreement. The copyright notice and the whole text are in [LICENSE](LICENSE).
