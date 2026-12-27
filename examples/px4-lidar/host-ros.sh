@@ -1,5 +1,5 @@
 #!/bin/sh
-# ROS 2 on the host, in Docker, together with the ROS 2 of the flight (docs/px4-lidar-demo.md):
+# ROS 2 on the host, in Docker, together with the ROS 2 of the flight (docs/ros2.md):
 #   host-ros.sh <directory with the repositories> [<command> ...]
 # Start it before or during a flight that run.sh does with ROS_PORT=7711. Without a command it opens a shell.
 #   ROS_PORT   the port of run.sh (default 7711)

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds a node of ros2/ in Docker and gives it to the Linux computer (docs/px4-lidar-demo.md):
-#   swap-node.sh <directory with the repositories> points_node|px4_tour
+# Builds a node of ros2/ in Docker and gives it to the Linux computer (docs/ros2.md):
+#   swap-node.sh <directory with the repositories> <node>
 # The next flight has it, from the disk nodes.img. A flight that runs with ROS_PORT and started with such a disk gets it
 # at once, by scp and ssh: the node is stopped and started again with the same arguments. px4_tour steers the vehicle and
 # is not changed in the air. Without nodes.img, the flights have the nodes of the image.
@@ -8,9 +8,9 @@
 #   ROS_IMAGE  the Docker image of linux/Dockerfile (default athrill-px4-lidar)
 set -e
 if [ "$1" != --in-docker ]; then
-	[ $# = 2 ] || { echo "usage: $0 <directory of the parts> points_node|px4_tour" >&2; exit 1; }
+	[ $# = 2 ] || { echo "usage: $0 <directory of the parts> <node>" >&2; exit 1; }
 	HERE=$(cd "$(dirname "$0")" && pwd); PARTS=$(cd "$1" && pwd)
-	[ -d "$PARTS/px4_msgs/install" ] || { echo "missing: $PARTS/px4_msgs/install (docs/px4-lidar-demo.md)" >&2; exit 1; }
+	[ -d "$PARTS/px4_msgs/install" ] || { echo "missing: $PARTS/px4_msgs/install (docs/ros2.md)" >&2; exit 1; }
 	docker run --rm --platform linux/arm64 -v "$HERE:/example:ro" -v "$PARTS:/parts" --entrypoint bash "${ROS_IMAGE:-athrill-px4-lidar}" /example/swap-node.sh --in-docker build "$2"
 	[ "$2" != px4_tour ] || { echo "px4_tour steers the vehicle: the next flight has the new one"; exit 0; }
 	# The card has one cable: a shell of host-ros.sh has it already
