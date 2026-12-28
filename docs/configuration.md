@@ -169,6 +169,16 @@ guest implementation.
 | `DEVICE_CONFIG_HOST_FUNCTION_LIBRARY` | Path of the host-function shared library. | Absent: host functions disabled. Required when any mapping is present. | `DEVICE_CONFIG_HOST_FUNCTION_LIBRARY libathrill_host_functions.so` |
 | `DEVICE_CONFIG_HOST_FUNCTION` | Repeatable three-token mapping: guest ELF function symbol, then exported host symbol. Up to 64 mappings. | No mappings. Requires the library, ELF symbols, and target support. | `DEVICE_CONFIG_HOST_FUNCTION memcpy athrill_host_memcpy` |
 
+### Device model plugins
+
+A board built from a Devicetree can take the model of a compatible from a shared library. The
+[athrill-device guide](https://github.com/hakoniwalab/athrill-device/blob/main/docs/adding-a-board.md#supply-a-model-plugin)
+describes the library.
+
+| Key | Meaning and accepted values | Default and dependency | Example line |
+| --- | --- | --- | --- |
+| `DEVICE_CONFIG_DEVICE_PLUGIN_<n>` | `compatible=library-path`, with the comma of the compatible written as `%2C`. `n` starts at 0 and has no gaps. | Absent: only the built-in models. Requires a target that uses athrill-device. With several machines in one process, the library must declare support for it. | `DEVICE_CONFIG_DEVICE_PLUGIN_0 hakoniwa%2Csensor-device=/opt/athrill/libhako_sensor_device.so` |
+
 ## Legacy parameters still read by the core
 
 These names remain functional for older V850/EV3, debugger, mROS, and serial-FIFO configurations. New targets need
