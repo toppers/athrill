@@ -7,7 +7,7 @@ Athrill を使用すると，仮想マイコン上で組込みプログラムを
 
 Athrill は TOPPERS プロジェクトで V850 向けに始まりました．バージョン3（`athrill3`，v3.0.0 から）は
 C++ で書かれた CPU に依存しないコアと，ターゲットごとのリポジトリに分かれています．C 版は v1.2.1 が最後です．
-Athrill は次の4つの命令セットをサポートしています．
+Athrill は次の6つの命令セットをサポートしています．
 
 | ターゲットのリポジトリ | 命令セット | 動くもの |
 | --- | --- | --- |
@@ -15,6 +15,8 @@ Athrill は次の4つの命令セットをサポートしています．
 | [athrill-target-rh850f1x](https://github.com/toppers/athrill-target-rh850f1x) | RH850 (F1x) | RH850/F1x マイコン向けのプログラム |
 | [athrill-target-riscv](https://github.com/hakoniwalab/athrill-target-riscv) | RISC-V (RV64IMFC) | AIFoundry Erbium ボード（PX4 本家のボード）上の PX4 |
 | [athrill-target-stm32](https://github.com/hakoniwalab/athrill-target-stm32) | Armv7-M (Cortex-M7) | Pixhawk 4（`px4_fmu-v5`）向けの無改造の PX4 ファームウェア．QGroundControl から飛行 |
+| [athrill-target-armv8a](https://github.com/hakoniwalab/athrill-target-armv8a) | Armv8-A (Cortex-A53，Cortex-A72) | Raspberry Pi Zero 2 W 上で，SD カードの Raspberry Pi OS．Raspberry Pi 4 上の Linux |
+| [athrill-target-arm926](https://github.com/hakoniwalab/athrill-target-arm926) | Armv5TE (ARM926EJ-S) | LEGO MINDSTORMS EV3 向けのプログラム．TOPPERS/HRP3 を使う EV3RT が無改造で動き，メモリ保護も働く |
 
 Athrill は仮想クロック（1命令1クロック，アイドル時間は飛ばす）で動くため，同じ入力からの実行は完全に再現します．
 また，[箱庭](https://github.com/toppers/hakoniwa)と同期して動かせます（`--hakoniwa`）．
@@ -42,10 +44,10 @@ Athrill は， 以下の環境で動作します：
   * OS
     * macOS（arm64）
     * Linux（x64，arm64）
-    * Windows 11（x64，Visual Studio 2022）
+    * Windows 11（x64，[Zig](https://ziglang.org) または Visual Studio 2022．ターゲットの README を参照）
   * ビルドツール
     * CMake 3.16 以降
-    * C11 と C++17 に対応したコンパイラ（AppleClang，GCC，Clang，MSVC）
+    * C11 と C++17 に対応したコンパイラ（AppleClang，GCC，Clang，Zig，MSVC）
 
 Athrill は， ソースデバッグ用に以下のエディタを使用します:
 
