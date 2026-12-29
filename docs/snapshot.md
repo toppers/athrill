@@ -1,17 +1,50 @@
 # Snapshots: save a running simulation and go on from it later
 
-Status: in work. The common part and the ARM926 are built. Issue: toppers/athrill#141. The device models' side is
-`docs/design/snapshot.md` in athrill-device.
+**This works only for the EV3 board for now** ([athrill-target-arm926](https://github.com/hakoniwalab/athrill-target-arm926)),
+alone or with a robot in the [Hakoniwa Robot Runtime](https://github.com/hakoniwalab/hakoniwa-robot-runtime).
+Other targets are refused. **The file format can change** without a way to read older snapshots.
 
 A snapshot is a directory with the state of all machines, the buses between them and the physics at one moment
-of virtual time. Athrill can start from it again later, as often as you like, also on another computer.
+of virtual time. Athrill can start from it again later, as often as you like.
+
+## Try it
+
+Build athrill-target-arm926 with `-DATHRILL_ENABLE_MULTI_INSTANCE=ON`. The program and settings below are in that
+repository, and the board file is in athrill-device. In an empty directory beside the two checkouts:
 
 ```sh
-athrill3 --save 12500ms:ready --machine -c1 -m memory.txt -d device.txt program.elf
-athrill3 --restore ready      --machine -c1 -m memory.txt -d device.txt program.elf
+irq=../athrill-target-arm926/test/irq
+cp $irq/irq.elf $irq/memory.txt $irq/device.txt ../athrill-device/boards/lego-ev3/ev3.dtb .
+athrill3=../athrill-target-arm926/build/athrill3
 ```
 
-The second command behaves from 12.5 s on as the first one did.
+**Save** at 60 µs, and once more at 500 µs to have something to compare with:
+
+```sh
+$athrill3 --max-delay-usec 10 --save 60us:ready --save 500us:first \
+  --machine -c1 -m memory.txt -d device.txt -t 300000 --console-log whole.txt irq.elf
+```
+
+**Go on** from 60 µs, and save at 500 µs again:
+
+```sh
+$athrill3 --max-delay-usec 10 --restore ready --save 500us:second \
+  --machine -c1 -m memory.txt -d device.txt -t 300000 --console-log rest.txt irq.elf
+```
+
+**Compare.** The restored run is right if it reaches the same state:
+
+```sh
+diff -r first second && echo same
+```
+
+This prints `same`. `rest.txt` has only the last two lines of `whole.txt`, those printed after 60 µs.
+
+Give the same machines, files and settings on restore. `--max-delay-usec` is the distance between two moments at
+which a snapshot can be taken, 1 ms by default. Each directory must be new.
+
+For an EV3 with an RTOS and a robot, a save takes about 0.1 s, a restore adds about 0.25 s to the start and a
+snapshot has about 2 MB (Apple M2 Pro).
 
 ## Commands
 
@@ -196,49 +229,21 @@ A restore puts them in a fresh file, so its next save includes the changes from 
 
 The host refuses a save if the image was replaced or its size or modification time changed since opening,
 or if a read or write of the disk failed earlier in the run.
-On restore a missing image or a mismatch names the setting and path. Two machines can share the same image.
-
-### Only the difference to an earlier snapshot
-
-*Not in the first version, which refuses a part with `base`.*
-
-Memory can refer to another snapshot. Such a part has one more member:
-
-```json
-{"kind": "memory", "name": "0x0", "type": "blocks", "version": 1, "file": "0/0.mem", "size": 52440, "sha256": "...",
- "base": {"snapshot": "../booted", "sha256": "..."}}
-```
-
-`snapshot` is relative to this snapshot's directory, and `sha256` is that of the base's `snapshot.json`, which in turn has
-those of its files. The part of the same machine, kind and name is meant. The file then has every block that
-differs from the base, also one that is now zero. A block that is not in the file is the base's.
-
-- Differences are found by comparing with the base while saving. Writes are not counted during the run.
-- The base has no `base` itself. All other parts are always complete.
-- A base that is missing, was changed, or has no such part or another size is refused by name.
-- `--save-base <directory>` before `--save` asks for it. `athrill3 --join-snapshot <directory> <new directory>` makes a
-  snapshot without a base, to give away.
+On restore, a missing image or a mismatch names the setting and path. Two machines can share the same image.
 
 ### Time for large memories and disks
 
-Measured on an Apple Silicon Mac with 1 GiB of random data, in seconds. The computer had other work at that time.
+Measured on an Apple silicon Mac with 1 GiB of random data. The computer had other work at that time.
 
 | Step | s per GiB |
 |---|---|
 | Write a `blocks` file from memory | 2.1 |
-| SHA-256 of a file, the portable code of the first version | 4.9 |
+| SHA-256 of a file | 4.9 |
 | Look for zeros in empty memory | 0.2 |
 | Check a `blocks` file and read it into memory | 0.5 |
-| SHA-256 of a file with the CPU's instructions for it (OpenSSL) | 0.6 |
 
-These are timings for individual steps. With the portable hash, a 4 GiB image takes about 20 s to hash
-the first time. The process reuses the hash for the same path, size and modification time. Each save
-writes only the marked units of the disk. A restore checks the image and reads those units.
-
-For larger boards the next steps are to use the CPU's SHA-256 instructions where available, hash a
-part while writing it and save only the difference in memory, as above.
-
-Restoring once and copying the process for each test, as `--test` does, needs none of this again.
+A 4 GiB disk image takes about 20 s to hash the first time. The process reuses the hash for the same path, size
+and modification time. Each save writes only the changed units of the disk.
 
 ## What makes a snapshot complete
 
@@ -249,25 +254,13 @@ Restoring once and copying the process for each test, as `--test` does, needs no
 
 ### Several cores
 
-At the boundary all cores have done every clock before `C`, but they do not have the same clock: one may be further. There is
-no "next core" to save. The scheduler takes the core that is furthest behind and, among equals, decides by its fixed rule, so
-these values are enough. They are in `clock`: for each core the clock of its next instruction, whether it sleeps, and
-whether it waits (`AthrillCoreScheduler`).
-
-A core's exclusive monitor (valid, address, size and the data that the load found) is in `cpu`. It has a pointer to the host's
-memory, which is looked up again from the address. The limit up to which a core may do ordered accesses is set anew before each
-run of a core and is not saved. The same holds for flags that are only used inside a run, so the ask step checks that they are
-clear.
+At the boundary all cores have done every clock before `C`, but one may be further than another. `clock` has for each
+core the clock of its next instruction, whether it sleeps and whether it waits. The scheduler's fixed rule gives the
+next core from these values.
 
 ### Made again
 
-What the program cannot see is made again: decoded instructions, JIT code, lookup tables, the order of ticks.
-How long a core runs at a time must not depend on the JIT, or the cores' order would change with empty JIT code.
-This was tried on the Armv8-A target before its state is written. The blocks of all four cores were thrown away after every
-round, after every 7th and after every 1000th, and the runs compared with one that keeps them and one without the JIT.
-The clock, the order of the cores, their registers and their exclusive monitors were the same in each of the 23929352 and 2581813
-rounds of two test programs (`smp`, `order`). Memory was not compared directly, and Linux was not tried.
-
+What the program cannot see is made again: decoded instructions, lookup tables, the order of ticks.
 The ARM926's TLB is saved. The program can change a page table without telling the TLB, and then sees the old entry.
 
 ## What is refused
@@ -298,7 +291,7 @@ outside after the restore can make its run differ, as in any run.
 ## Interfaces
 
 `athrill_state.h` has the types that all parts share. It is from athrill-device, and athrill3 has a copy, as with
-the bus and the physics. Its functions and how a device model uses them are described there.
+the bus and the physics. Its functions and how a device model uses them are described there, in `docs/design/snapshot.md`.
 
 One function handles all steps, so that the save and the restore cannot differ in order. `AthrillStateIo` has the
 values of one part and is described with the device models.
@@ -428,31 +421,15 @@ B:                  restore T1 -------------------- save at T2
 Both snapshots of T2 have to be equal, file by file, and so do the record of B and the part of A's record after T1.
 A difference names the part in which it begins.
 
-| Test | Shows |
-|---|---|
-| Program without a robot: T1 at 100 consecutive boundaries, `--max-delay-usec 1` | No moment is special |
-| Restore, then save at the same moment | The same files |
-| Ten restores | The same record |
-| Moments in a transfer, see athrill-device | A line's two ends fit |
-| Two machines on a bus with a frame under way | It arrives once |
-| Another input after a restore | Only that run changes. The snapshot stays as it was |
-| Copied to another directory, and another computer of the same system | Nothing depends on the place |
-| JIT and tick skipping on and off, with empty JIT after the restore | They cannot be seen |
-| Each byte of each file changed, a file cut off, a part removed, another version | Refused, with the part's name |
-| A model without the functions | Refused before anything is written, together with the other reasons |
-| Record and speed of runs without a snapshot, before and after | Nothing changed |
-
-A tool compares the members of each state's structs with its function and fails if one is missing, see athrill-device.
-
-## Later
-
-- The difference in memory to an earlier snapshot, as above.
-- A tool that compares two snapshots and names the first part and value in which they differ. The files have no names,
-  so it asks the parts: `AthrillStateIo` gets the name of each value.
-- `boot.py` for the Raspberry Pi saves and restores. It prepares the entry for ssh, and tells how to log in when that
-  works again.
+`test/snapshot` checks this and the refusals with a small CPU and a small world. `test/snapshot` of
+athrill-target-arm926 does it with programs on the CPU and the EV3 board, also at 20 boundaries in a row, 1 µs apart.
+athrill-device checks each device model. A tool there compares the members of each state's structs with its function
+and fails if one is missing.
 
 ## Not covered
 
-Snapshots for other versions or systems, simulators in processes of their own, connections of the host, a difference to a
-difference, saving on a key press.
+- Other targets than the EV3 board. A target adds `target_state()`, and each of its device models its own function
+- Snapshots of another version of Athrill, the target or a library, or of another operating system or CPU architecture
+- Simulators in processes of their own, and connections of the host
+- Saving only the difference to an earlier snapshot
+- Saving on a key press
