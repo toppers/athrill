@@ -102,6 +102,9 @@ typedef struct {
 struct AthrillDeviceBus;
 #define ATHRILL_PHYSICS_STATE_SYMBOL "athrill_physics_state"
 typedef void (*AthrillPhysicsState)(const AthrillStateParts *parts);
+/* Called before open when a snapshot will be restored: make everything, but compute and send nothing. */
+#define ATHRILL_PHYSICS_RESTORING_SYMBOL "athrill_physics_restoring"
+typedef void (*AthrillPhysicsRestoring)(void);
 #define ATHRILL_DEVICE_BUS_STATE_SYMBOL "athrill_device_bus_state"
 typedef void (*AthrillDeviceBusState)(struct AthrillDeviceBus *bus, const AthrillStateParts *parts);
 

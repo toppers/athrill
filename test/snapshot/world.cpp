@@ -16,6 +16,7 @@ struct World {
 	uint64_t next = 0;
 	uint64_t result = 0;
 	bool ready = false;
+	bool restoring = false;
 } world;
 }
 
@@ -51,7 +52,7 @@ EXPORT const AthrillPhysicsModule *athrill_physics_module()
 {
 	static const AthrillPhysicsModule module{
 		ATHRILL_PHYSICS_MODULE_MAGIC, ATHRILL_PHYSICS_MODULE_ABI,
-		[](uint64_t cycle) { return cycle == ms ? 1 : 0; },
+		[](uint64_t cycle) { return cycle == ms && world.restoring == (std::getenv("RESTORE") != nullptr) ? 1 : 0; },
 		[] { world.ready = true; return 1; },
 		[](AthrillSimTime time) {
 			if (!world.ready || time.ns != world.next || (time.ns == 0 && std::getenv("RESTORE"))) {
@@ -66,6 +67,11 @@ EXPORT const AthrillPhysicsModule *athrill_physics_module()
 }
 
 #ifndef NO_STATE
+EXPORT void athrill_physics_restoring()
+{
+	world.restoring = true;
+}
+
 EXPORT void athrill_device_bus_state(AthrillDeviceBus *bus, const AthrillStateParts *parts)
 {
 	if (parts->mode == ATHRILL_STATE_ASK && std::getenv("REFUSE")) {

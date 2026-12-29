@@ -21,7 +21,7 @@ public:
 
 	bool is_used() const { return !path.empty(); }
 	// Before the machines are made. window_ns is 0 when they do not wait for each other. False: it said why.
-	bool load(uint64_t window_ns, bool snapshots = false);
+	bool load(uint64_t window_ns, bool snapshots = false, bool restoring = false);
 	void state(const AthrillStateParts *parts);
 	// All machines have made their devices, none has run: takes the world on for the first cycle.
 	bool ready(bool restoring = false);

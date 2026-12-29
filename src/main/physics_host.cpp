@@ -11,7 +11,7 @@ PhysicsHost::~PhysicsHost()
 	}
 }
 
-bool PhysicsHost::load(uint64_t window_ns, bool snapshots)
+bool PhysicsHost::load(uint64_t window_ns, bool snapshots, bool restoring)
 {
 	if (!is_used()) {
 		return true;
@@ -39,6 +39,12 @@ bool PhysicsHost::load(uint64_t window_ns, bool snapshots)
 	if (found == nullptr || found->magic != ATHRILL_PHYSICS_MODULE_MAGIC || found->abi != ATHRILL_PHYSICS_MODULE_ABI) {
 		std::fprintf(stderr, "ERROR: %s has another physics interface than athrill3\n", path.c_str());
 		return false;
+	}
+	if (restoring) {
+		load_module_symbol(path, ATHRILL_PHYSICS_MODULE_SYMBOL, ATHRILL_PHYSICS_RESTORING_SYMBOL, &extra);
+		if (extra != nullptr) {
+			reinterpret_cast<AthrillPhysicsRestoring>(extra)();
+		}
 	}
 	if (found->open(cycle_us * 1000U) == 0) {
 		return false;

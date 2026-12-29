@@ -967,7 +967,8 @@ int run_machine_modules(int argc, const char *argv[], TestRun *test, TestCopies 
 	}
 	const uint64_t window_ns = (time.conductor != nullptr) ? time.max_delay_us * 1000U : 0U;
 	if (!shared.bus.load(machines.size(), window_ns, shared.snapshots != nullptr)
-		|| !shared.physics.load(window_ns, shared.snapshots != nullptr)) {
+		|| !shared.physics.load(window_ns, shared.snapshots != nullptr,
+			shared.snapshots != nullptr && shared.snapshots->source != nullptr)) {
 		return error;
 	}
 	if ((shared.is_used() || test != nullptr || (shared.snapshots && !shared.snapshots->saves.empty()))
