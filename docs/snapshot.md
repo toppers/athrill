@@ -19,6 +19,8 @@ The second command behaves from 12.5 s on as the first one did.
 |---|---|---|
 | before the first `--machine` | `--save <time>:<directory>` | Save at the first shared boundary at or after the time, then go on. May be given several times |
 | before the first `--machine` | `--restore <directory>` | Start from the snapshot. The machines are given as for the run that saved |
+| before the first `--machine` | `--noise-seed <number>` | With `--restore`: all noise goes on with this seed |
+| before the first `--machine` | `--noise-seed <name>=<number>` | Only the noise of that name, as `kind` `noise` in `snapshot.json`. May be given several times |
 | test file | `save "directory"` | A step: save at this boundary, then the next step |
 | test file | `options --restore <directory>` | All steps start at the restored moment |
 
@@ -28,6 +30,12 @@ their time, so `--machine` or `--test`. A single `--machine` gets the built-in c
 A snapshot is never changed after it was made. `--save` to a directory that exists is an error.
 If a save asked for with `--save` or `save` is refused, Athrill prints all reasons. A test fails at that step.
 With `--save` the machines go on, and the exit status is 1 at the end.
+
+## Before you give a snapshot away
+
+**The memory and the disks have everything the program had: typed text, keys, passwords, file contents.** That
+Athrill writes no password to `outside` does not change this. Give a snapshot only to people who may have all of it, and do
+not put one into a public repository or an artifact of CI unless the machine was made for that.
 
 ## The moment
 
@@ -300,8 +308,9 @@ the time of the next one. The noise is a part `noise` with its seed, the generat
 drift, readable in the JSON. It is put back at once and not by drawing again. A sensor with a delay or a filter has a
 history and saves it as a part of its own. A sensor library that has neither function is refused.
 
-A restore can give the noise another seed. The world, the machines and all values up to the moment are then the same,
-and only the noise from there on differs.
+`--noise-seed` gives the noise another seed on restore. The world, the machines and all values up to the moment are then
+the same, and only the noise from there on differs. The drift goes on from its present value. A name that the snapshot
+does not have is an error.
 
 *The exact members follow the classification of the sensors in hakoniwa-robot-runtime#101.*
 
@@ -337,6 +346,14 @@ A difference names the part in which it begins.
 | Record and speed of runs without a snapshot, before and after | Nothing changed |
 
 A tool compares the members of each state's structs with its function and fails if one is missing, see athrill-device.
+
+## Later
+
+- The difference to an earlier snapshot, as above.
+- A tool that compares two snapshots and names the first part and value in which they differ. The files have no names,
+  so it asks the parts: `AthrillStateIo` gets the name of each value.
+- `boot.py` for the Raspberry Pi saves and restores. It prepares the entry for ssh, and tells how to log in when that
+  works again.
 
 ## Not covered
 
