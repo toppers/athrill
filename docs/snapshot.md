@@ -1,6 +1,6 @@
 # Snapshots: save a running simulation and go on from it later
 
-Status: design, not built yet. Issue: toppers/athrill#141. The device models' side is
+Status: in work. The common part and the ARM926 are built. Issue: toppers/athrill#141. The device models' side is
 `docs/design/snapshot.md` in athrill-device.
 
 A snapshot is a directory with the state of all machines, the buses between them and the physics at one moment
@@ -179,6 +179,33 @@ differs from the base, also one that is now zero. A block that is not in the fil
 - `--save-base <directory>` before `--save` asks for it. `athrill3 --join-snapshot <directory> <new directory>` makes a
   snapshot without a base, to give away.
 
+### Time for large memories and disks
+
+Measured on an Apple Silicon Mac with 1 GiB of random data, in seconds. The computer had other work at that time.
+
+| Step | s per GiB |
+|---|---|
+| Write a `blocks` file from memory | 2.1 |
+| SHA-256 of a file, the portable code of the first version | 4.9 |
+| Look for zeros in empty memory | 0.2 |
+| Check a `blocks` file and read it into memory | 0.5 |
+| Make a private disk image from a `blocks` file | 2.8 |
+| SHA-256 of a file with the CPU's instructions for it (OpenSSL) | 0.6 |
+| Let the file system share a copy (`clonefile`) | 0.005 for 2 GiB |
+
+So a machine with 1 GiB of used memory and 4 GiB of used disk needs about 35 s to save and 37 s to restore with the first
+version. That is enough for small boards, but not for Linux. These steps come before the Linux boards, in this order:
+
+1. SHA-256 with the CPU's instructions where it has them, and while a file is written instead of afterwards. About 14 s
+   to restore.
+2. A disk is an image as it is (type `image`), not `blocks`. The file system shares its copy where it can (APFS, Btrfs,
+   XFS), else it is copied. About 4 s.
+3. A file is hashed once: its result is kept in the user's cache with the file's device, inode, size and time of change, and
+   is used while these are the same. Windows always hashes. About 0.5 s from the second restore on.
+4. Only the difference, below. It also makes a snapshot smaller.
+
+Restoring once and copying the process for each test, as `--test` does, needs none of this again.
+
 ## What makes a snapshot complete
 
 - Every device in the machine's device tree has a part. A model with nothing to save says so with version 0.
@@ -186,7 +213,27 @@ differs from the base, also one that is now zero. A block that is not in the fil
 - On restore every part of the machine has to be in the snapshot, and every part of the snapshot has to be used.
 - Lines and links have two ends, and each end saves what it saw last. Neither is worked out from the other.
 
+### Several cores
+
+At the boundary all cores have done every clock before `C`, but they do not have the same clock: one may be further. There is
+no "next core" to save. The scheduler takes the core that is furthest behind and, among equals, decides by its fixed rule, so
+these values are enough. They are in `clock`: for each core the clock of its next instruction, whether it sleeps, and
+whether it waits (`AthrillCoreScheduler`).
+
+A core's exclusive monitor (valid, address, size and the data that the load found) is in `cpu`. It has a pointer to the host's
+memory, which is looked up again from the address. The limit up to which a core may do ordered accesses is set anew before each
+run of a core and is not saved. The same holds for flags that are only used inside a run, so the ask step checks that they are
+clear.
+
+### Made again
+
 What the program cannot see is made again: decoded instructions, JIT code, lookup tables, the order of ticks.
+How long a core runs at a time must not depend on the JIT, or the cores' order would change with empty JIT code.
+This was tried on the Armv8-A target before its state is written. The blocks of all four cores were thrown away after every
+round, after every 7th and after every 1000th, and the runs compared with one that keeps them and one without the JIT.
+The clock, the order of the cores, their registers and their exclusive monitors were the same in each of the 23929352 and 2581813
+rounds of two test programs (`smp`, `order`). Memory was not compared directly, and Linux was not tried.
+
 The ARM926's TLB is saved. The program can change a page table without telling the TLB, and then sees the old entry.
 
 ## What is refused
@@ -282,6 +329,20 @@ typedef void (*AthrillDeviceBusState)(AthrillDeviceBus *bus, const AthrillStateP
 `cpu`, `clock`, `console`, `memory-map`, `memory`, then the devices. After the machines come the bus and the physics.
 
 On a restore the host calls the physics module's `open` and `ready`, but not `work(0)`.
+
+A library that computes ahead has to know of the restore **before** it is made, as it otherwise starts its first step at
+once. So the word is passed on from the outside to the inside, always before the call that makes something:
+
+| Who is told | How |
+|---|---|
+| A CPU module | `restoring` before `load` |
+| A device model | the host function `restoring()`, valid from `create` on |
+| A physics module | an optional symbol, `athrill_physics_restoring`, called before `open` |
+| A library that a device model or a physics module uses | an argument or a call of its own before it makes a world, a vehicle or a sensor |
+
+It then loads its models and makes its objects, but starts no step, draws no random number that is visible later and sends
+nothing. A library that cannot be told may finish its first step, if that has no effect outside, and has all of its values
+replaced by `LOAD`. It must be idle then. A library that can do neither refuses.
 
 ### Inside a machine
 
