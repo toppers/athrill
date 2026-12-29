@@ -31,6 +31,7 @@ target_link_libraries(athrill_time_check PRIVATE Threads::Threads)
 add_library(athrill_bus_check MODULE athrill_bus_check.cpp)
 set_target_properties(athrill_bus_check PROPERTIES PREFIX "" SUFFIX ".so")
 add_executable(athrill_device_bus_test athrill_device_bus_test.cpp ../../src/main/machine_modules.cpp
+  ../../src/main/snapshot/store.cpp ../../src/main/snapshot/manifest.cpp
   ../../src/main/device_bus_host.cpp ../../src/main/physics_host.cpp ../../src/main/athrill_conductor.cpp
   ../../src/lib/shared_library.c)
 foreach(target athrill_bus_check athrill_device_bus_test)
@@ -46,6 +47,7 @@ set_tests_properties(athrill_device_bus_test PROPERTIES TIMEOUT 120)
 add_library(athrill_physics_check MODULE athrill_physics_check.cpp)
 set_target_properties(athrill_physics_check PROPERTIES PREFIX "" SUFFIX ".so")
 add_executable(athrill_physics_test athrill_physics_test.cpp ../../src/main/machine_modules.cpp
+  ../../src/main/snapshot/store.cpp ../../src/main/snapshot/manifest.cpp
   ../../src/main/device_bus_host.cpp ../../src/main/physics_host.cpp ../../src/main/athrill_conductor.cpp
   ../../src/lib/shared_library.c)
 foreach(test athrill_device_bus_test athrill_physics_test)

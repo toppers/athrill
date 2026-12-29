@@ -38,8 +38,6 @@ extern "C" {
 #include "athrill_idle_spin_halt.h"
 }
 
-static void parse_devcfg_environment(TokenStringType *strp);
-
 Std_ReturnType cpuemu_symbol_set(void)
 {
 	const MachineProgram *program = athrill_current_program();
@@ -635,7 +633,7 @@ void MachineClock::pace_real_time(uint64 clock, const CpuClock &cpu_clock)
 	if (clock < real_time_next_clock) {
 		return;
 	}
-	const uint64 simulated_usec = cpu_clock.usec_of(clock);
+	const uint64 simulated_usec = cpu_clock.usec_of(clock - timing_base);
 	const uint64 wall_usec = (uint64)std::chrono::duration_cast<std::chrono::microseconds>(
 		std::chrono::steady_clock::now() - real_time_start).count();
 	if (simulated_usec > wall_usec) {
@@ -656,14 +654,14 @@ void MachineClock::report_progress(uint64 clock, const CpuClock &cpu_clock)
 	if (clock < progress_next_clock) {
 		return;
 	}
-	const uint64 simulated_usec = cpu_clock.usec_of(clock);
+	const uint64 simulated_usec = cpu_clock.usec_of(clock - timing_base);
 	const uint64 wall_usec = (uint64)std::chrono::duration_cast<std::chrono::microseconds>(
 		std::chrono::steady_clock::now() - real_time_start).count();
 	fprintf(stderr, "PROGRESS clock=%llu virtual_usec=%llu wall_usec=%llu\n",
 		(unsigned long long)clock, (unsigned long long)simulated_usec, (unsigned long long)wall_usec);
 	fflush(stderr);
 	const uint64 period = cpu_clock.first_clock_at_usec(progress_msec * 1000ULL);
-	progress_next_clock = clock - (clock % period) + period;
+	progress_next_clock = clock - ((clock - timing_base) % period) + period;
 }
 
 /*
@@ -739,6 +737,45 @@ static void configure_cpu(MachineClock &clock, MachineConfig &config, CpuType &c
 	config.set_debug_romdata();
 }
 
+void MachineClock::state(CpuType &cpu, const AthrillStateIo *io)
+{
+	auto *device = &device_clock;
+	const uint64 now = ATHRILL_STATE_U64(io, device, clock);
+	ATHRILL_STATE_U64(io, device, intclock);
+	ATHRILL_STATE_U64(io, device, min_intr_interval);
+	ATHRILL_STATE_BOOL(io, device, can_skip_clock);
+	ATHRILL_STATE_BOOL(io, device, is_halt);
+	for (uint32 i = 0; i < cpu.core_id_num; i++) {
+		ATHRILL_STATE_U64(io, &cpu.cores[i], elaps);
+	}
+	uint32 count = ATHRILL_STATE_U32(io, &scheduler, core_num, ATHRILL_CORE_SCHEDULER_CORES_MAX);
+	if (count != 0U && count != cpu.core_id_num) {
+		io->refuse(io->context, "wrong scheduler core count");
+	}
+	for (uint32 i = 0; i < count; i++) {
+		ATHRILL_STATE_U64(io, &scheduler, next[i]);
+		ATHRILL_STATE_BOOL(io, &scheduler, sleeps[i]);
+		ATHRILL_STATE_BOOL(io, &scheduler, waits[i]);
+	}
+	if (io->mode == ATHRILL_STATE_CHECK && now >= end_clock) {
+		io->refuse(io->context, "end clock must be after the restored clock");
+	}
+	if (io->mode == ATHRILL_STATE_LOAD) {
+		timing_base = now;
+		real_time_next_clock = now;
+		progress_next_clock = now;
+#ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
+		time_gate_clock = now;
+#endif
+	}
+}
+
+void AthrillMachine::configure_before_run()
+{
+	configure_cpu(clock, config, cpu(), cpu().core_id_num);
+	clock.configured = true;
+}
+
 void *cpuemu_thread_run(void* arg)
 {
 	auto &machine = AthrillMachine::current();
@@ -747,8 +784,8 @@ void *cpuemu_thread_run(void* arg)
 	auto &clock = machine.clock;
 	auto &config = machine.config;
 	auto &debug_options = config.debug_options;
-	if (!clock.started) {
-		configure_cpu(clock, config, cpu, core_id_num);
+	if (!clock.configured) {
+		machine.configure_before_run();
 	}
 
 	/*
@@ -1334,7 +1371,7 @@ Std_ReturnType MachineConfig::get_devcfg_value_hex(const char* key, uint32 *valu
 	return STD_E_NOENT;
 }
 
-static void parse_devcfg_environment(TokenStringType* strp)
+void MachineConfig::parse_devcfg_environment(TokenStringType* strp)
 {
 	char env_name[TOKEN_STRING_MAX_SIZE];
 	char out_name[TOKEN_STRING_MAX_SIZE];
@@ -1358,6 +1395,9 @@ static void parse_devcfg_environment(TokenStringType* strp)
 	//printf("ep = %s\n", ep);
 	memset(out_name, 0, TOKEN_STRING_MAX_SIZE);
 	len = snprintf(out_name, TOKEN_STRING_MAX_SIZE, "%s%s", ep, (end + 1));
+	if (len < 0 || len >= TOKEN_STRING_MAX_SIZE) {
+		return;
+	}
 	out_name[len] = '\0';
 	len++;
 	//printf("out_name=%s len=%d\n", out_name, len);
@@ -1369,6 +1409,14 @@ static void parse_devcfg_environment(TokenStringType* strp)
 
 Std_ReturnType MachineConfig::get_devcfg_string(const char* key, char **value, bool echo)
 {
+	if (disks != nullptr) {
+		for (uint32 i = 0; i < disks->count; i++) {
+			if (strcmp(key, disks->disks[i].setting) == 0) {
+				*value = const_cast<char *>(disks->disks[i].path);
+				return STD_E_OK;
+			}
+		}
+	}
 	int i;
 	TokenStringType token;
 

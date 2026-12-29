@@ -126,6 +126,7 @@ whitespace are ignored. The test passes when the last step finishes.
 | `wait "text" [within <time>]` | Continue at the first match. Use `within` to override the limit for this wait. |
 | `send "text"` | Type exactly these bytes. Include `\n` for Enter. |
 | `pause <time>` | Let the machines run for this duration before continuing. |
+| `save "directory"` | Save a snapshot at this boundary. A refusal fails the step. |
 | `never "text"` | Start watching for this text until the test ends. Continue immediately and fail if it appears. |
 | `never "text" for <time>` | Watch for this text for the given duration. Continue after that time if it stayed absent. |
 
@@ -152,10 +153,26 @@ A wait gets its own limit starting when it becomes active. Athrill checks for a 
 before declaring a timeout. Wait limits, pauses and timed watches round up to a boundary.
 With the default interval, a 1500 µs pause takes 2 ms.
 
+## Snapshots
+
+A `save` step takes effect after the steps of that boundary. Give it a new directory.
+Relative snapshot paths start in the test file's directory. For example, put
+`save "ready"` after the common steps and start a second file with
+`options --restore ready` and the same machines. Its steps start at the saved
+time. Each console keeps its output after the last match and its unfinished
+line. The default wait limit carries over. Write any new `never` watches in
+the second file.
+
+Use `options --save 1500us:ready` for a timed save. With the default window
+this saves at 2 ms. A refused or missed timed save gives exit status 1.
+With `--restore`, use `--noise-seed 7` for all noise or `--noise-seed name=7`
+for a named part. Snapshots require the built-in conductor and a positive
+window. See [snapshots](snapshot.md) for the contents and sharing precautions.
+
 ## Two machines
 
 Prefix each `wait`, `send` and `never` with the machine name and a colon. Each console
-has its own search position. `limit` and `pause` apply to the whole test.
+has its own search position. `limit`, `pause` and `save` apply to the whole test.
 
 In `examples/test-files/two.test`, the STM32 host runs the USART3 echo firmware.
 Linux runs on the Armv8-A module selected by `--cpu`. The STM32 reply can arrive while

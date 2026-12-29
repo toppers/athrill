@@ -15,6 +15,7 @@ extern "C" {
 }
 #include "console_input.h"
 #include "cpu_clock.h"
+#include "athrill_state.h"
 
 class alignas(128) MachineClock final {
 public:
@@ -25,7 +26,9 @@ public:
 	std_bool run_parallel_round(CpuType &cpu);
 	AthrillCoreParallel *parallel = nullptr;	/* the cores have threads of their own */
 #endif
-	void reset_cores() { scheduler = {}; started = false; }
+	void reset_cores() { scheduler = {}; configured = started = false; timing_base = 0U; }
+	void state(CpuType &cpu, const AthrillStateIo *io);
+	bool configured = false;	/* the CPU has its reset PC and options */
 	bool started = false;
 	void start_timing()
 	{
@@ -76,6 +79,7 @@ private:
 	AthrillCoreScheduler scheduler{};
 	std::chrono::steady_clock::time_point real_time_start{};
 	uint64 real_time_next_clock = 0U;
+	uint64 timing_base = 0U;
 	uint64 progress_next_clock = 0U;
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	TimeGate time_gate = nullptr;

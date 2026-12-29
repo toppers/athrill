@@ -1,6 +1,8 @@
 #ifndef ATHRILL_MACHINE_CONFIG_H
 #define ATHRILL_MACHINE_CONFIG_H
 
+#include "machine_state.h"
+
 extern "C" {
 #include "cpuemu_ops.h"
 #include "cpu_control/dbg_cpu_callback.h"
@@ -21,12 +23,16 @@ public:
 		char **first, char **second);
 
 	void set_debug_romdata();
+	void identity(void *context, IdentityItem item) const;
+	const AthrillStateDisks *disks = nullptr;
+	bool restoring = false;
 
 	MemoryAddressMapType memory_map{};
 	DbgCpuCallbackFuncEnableType debug_options{};
 	std_bool is_cui_mode = FALSE;
 
 private:
+	static void parse_devcfg_environment(TokenStringType *text);
 	Std_ReturnType parse_fifopath(char *buffer, uint32 len);
 
 	struct FifoPaths {

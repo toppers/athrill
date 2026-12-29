@@ -8,12 +8,14 @@ class ConsoleEndpoint;
 #endif
 #include "std_types.h"
 #include "console_input_buffer.h"
+#include "athrill_state.h"
 
 class ConsoleInputQueue final {
 public:
 	void start_process();
 	bool pending() const { return input_pending.load(std::memory_order_relaxed); }
 	void drain(ConsoleInputBuffer *buffer, uint64 clock);
+	void state(ConsoleInputBuffer &buffer, const AthrillStateIo *io);
 #if defined(ATHRILL_ENABLE_MULTI_INSTANCE) && !defined(_WIN32)
 	void start_group(ConsoleEndpoint *endpoint);
 	void stop_group();

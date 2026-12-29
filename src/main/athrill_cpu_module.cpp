@@ -13,6 +13,7 @@
 struct AthrillCpuMachine {
 	MachineGroup group;
 	size_t index;
+	const AthrillStateDisks *disks = nullptr;	/* not NULL: it is being restored */
 };
 
 namespace {
@@ -31,9 +32,22 @@ AthrillCpuMachine *create(int argc, const char *const argv[], uint32_t index, in
 	return machine.release();
 }
 
+void restoring(AthrillCpuMachine *machine, const AthrillStateDisks *disks)
+{
+	static const AthrillStateDisks empty{};
+	machine->disks = disks != nullptr ? disks : &empty;
+}
+
 int load(AthrillCpuMachine *machine)
 {
-	return machine->group.create(machine->index);
+#ifndef ATHRILL_TARGET_HAS_STATE
+	if (machine->disks) {
+		std::fprintf(stderr, "ERROR: machine group %zu: %s has no snapshot support\n",
+			machine->index, ATHRILL_TARGET_ARCH);
+		return 1;
+	}
+#endif
+	return machine->group.create(machine->index, machine->disks);
 }
 
 AthrillConsoleMode console_mode(const AthrillCpuMachine *machine)
@@ -149,6 +163,21 @@ uint32_t console_input(AthrillCpuMachine *machine, const uint8_t *data, uint32_t
 	return clock.console_pending.enqueue_for_test(clock.console_input, data, size);
 }
 
+void state(AthrillCpuMachine *machine, const AthrillStateParts *parts)
+{
+	if (parts->mode == ATHRILL_STATE_ASK) {
+#ifndef _WIN32
+		if (machine->group.machine->console_endpoint()) {
+			parts->outside(parts->context, "tcp console", "--console-port");
+		}
+#endif
+		if (machine->group.console_mode == CONSOLE_STDIO) {
+			parts->outside(parts->context, "terminal", "--console stdio");
+		}
+	}
+	machine->group.machine->state(parts);
+}
+
 const AthrillCpuModule module = {
 	ATHRILL_CPU_MODULE_MAGIC,
 	ATHRILL_CPU_MODULE_ABI,
@@ -170,6 +199,11 @@ const AthrillCpuModule module = {
 	console_input_supported,
 	console_input,
 	[](const AthrillCpuMachine *machine) { return machine->group.machine->copy_refusal; },
+	restoring,
+	state,
+	[](const AthrillCpuMachine *machine, void *context, IdentityItem item) {
+		machine->group.machine->identity(context, item);
+	},
 };
 }
 

@@ -32,13 +32,15 @@ bool DeviceBusHost::rename(size_t machine, const char *words)
 	return true;
 }
 
-bool DeviceBusHost::load(size_t machine_num, uint64_t window_ns)
+bool DeviceBusHost::load(size_t machine_num, uint64_t window_ns, bool snapshots)
 {
 	if (!is_used()) {
 		return true;
 	}
+	void *extra = nullptr;
 	auto function = reinterpret_cast<AthrillDeviceBusModuleFunction>(
-		load_module_symbol(path, ATHRILL_DEVICE_BUS_MODULE_SYMBOL));
+		load_module_symbol(path, ATHRILL_DEVICE_BUS_MODULE_SYMBOL, snapshots ? ATHRILL_DEVICE_BUS_STATE_SYMBOL : nullptr, &extra));
+	save_state = reinterpret_cast<AthrillDeviceBusState>(extra);
 	if (function == nullptr) {
 		return false;
 	}
@@ -56,6 +58,17 @@ bool DeviceBusHost::load(size_t machine_num, uint64_t window_ns)
 	machine_ops = *module->ops;
 	machine_ops.open = open;
 	return true;
+}
+
+void DeviceBusHost::state(const AthrillStateParts *parts)
+{
+	if (save_state != nullptr) {
+		save_state(handle, parts);
+	}
+	else if (is_used()) {
+		auto name = path.substr(path.find_last_of("/\\") + 1);
+		parts->refuse(parts->context, "bus", name.c_str(), "no snapshot support");
+	}
 }
 
 void DeviceBusHost::work(AthrillSimTime boundary)

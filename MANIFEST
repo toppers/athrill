@@ -27,6 +27,9 @@ docs/images/px4-lidar-demo.svg
 docs/jit-experiment.md
 docs/multi-instance.md
 docs/px4-lidar-demo.md
+docs/snapshot.md
+docs/spec/state-not-saved.txt
+docs/spec/state-versions.txt
 docs/test-files.md
 examples/px4-lidar/buses.json
 examples/px4-lidar/lidar_net.cpp
@@ -208,6 +211,7 @@ src/inc/athrill_machine_thread.h
 src/inc/athrill_mpthread.h
 src/inc/athrill_physics.h
 src/inc/athrill_sim_time.h
+src/inc/athrill_state.h
 src/inc/athrill_time_module.h
 src/inc/athrill_version.h
 src/inc/cpu_config_ops.h
@@ -335,6 +339,8 @@ src/main/machine/athrill_machine.h
 src/main/machine/cpu_clock.h
 src/main/machine/machine_clock.h
 src/main/machine/machine_config.h
+src/main/machine/machine_state.cpp
+src/main/machine/machine_state.h
 src/main/machine_cli.cpp
 src/main/machine_cli.h
 src/main/machine_group.cpp
@@ -350,6 +356,12 @@ src/main/physics_host.cpp
 src/main/physics_host.h
 src/main/process_copy.cpp
 src/main/process_copy.h
+src/main/snapshot/files.h
+src/main/snapshot/json.h
+src/main/snapshot/manifest.cpp
+src/main/snapshot/sha256.h
+src/main/snapshot/store.cpp
+src/main/snapshot/store.h
 src/main/target_console_input_disabled.c
 src/main/test/test_copies.cpp
 src/main/test/test_copies.h
@@ -385,6 +397,10 @@ test/machines/athrill_time_check.cpp
 test/machines/cpu_clock_test.cpp
 test/machines/run.py
 test/malformed_elf_test.py
+test/snapshot/CMakeLists.txt
+test/snapshot/cpu.cpp
+test/snapshot/run.py
+test/snapshot/world.cpp
 test/symbol_lookup_test.c
 test/test_files/CMakeLists.txt
 test/test_files/copies.py

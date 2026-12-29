@@ -6,6 +6,7 @@
 #include "mpu_types.h"
 #include "mpu_config.h"
 #include "athrill_bus_log.h"
+#include "athrill_state.h"
 
 struct MallocRegionGroup;
 
@@ -28,6 +29,8 @@ typedef struct MpuAddressMap {
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+void mpu_malloc_state(MpuAddressMapType *map, const AthrillStateIo *io);
 
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 /* A target opting in must define this template with its static regions. */

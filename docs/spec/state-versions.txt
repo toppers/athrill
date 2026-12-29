@@ -1,0 +1,4 @@
+# Part/type, version, values in call order. @ marks a direct io label.
+clock/athrill 1 DeviceClockType.clock DeviceClockType.intclock DeviceClockType.min_intr_interval DeviceClockType.can_skip_clock DeviceClockType.is_halt CpuCoreType.elaps AthrillCoreScheduler.core_num AthrillCoreScheduler.next AthrillCoreScheduler.sleeps AthrillCoreScheduler.waits
+console/athrill 1 ConsoleInputBuffer.count ConsoleInputBuffer.bytes ConsoleInputBuffer.clocks @queued @byte
+memory-map/athrill 1 @regions @start @size @type @backed @groups @units @region MallocRegionUnitType.bitfreenum @bitmap MpuAddressMapType.read_hint MpuAddressMapType.write_hint

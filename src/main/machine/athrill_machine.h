@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "machine_clock.h"
+#include "athrill_machine_thread.h"
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 #include "athrill_cpu_module.h"
 #endif
@@ -55,7 +56,10 @@ public:
 	// The caller owns the options and their data, which must outlive the machine.
 	// Section and DWARF tables borrow the ELF buffer in options.load_file,
 	// including across a Hakoniwa reload, which restores guest bytes.
-	static Handle create(const CmdOptionType &options, MachineError &error);
+	static Handle create(const CmdOptionType &options, MachineError &error, const AthrillStateDisks *disks = nullptr);
+	void state(const AthrillStateParts *parts);
+	void configure_before_run();
+	void identity(void *context, IdentityItem item) const;
 	// The CLI owns the process and its exit handlers, even in a multi-instance build.
 	static Handle create_process(const CmdOptionType &options, MachineError &error);
 	bool is_process() const { return clock.is_process(); }
@@ -89,10 +93,12 @@ public:
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	static AthrillMachine &current();
 	CpuType &cpu() { return cpu_storage; }
+	const CpuType &cpu() const { return cpu_storage; }
 	MpuAddressMapType &mpu() { return mpu_storage; }
 #else
 	static AthrillMachine &current() { return process_machine; }
 	CpuType &cpu() { return virtual_cpu; }
+	const CpuType &cpu() const { return virtual_cpu; }
 	MpuAddressMapType &mpu() { return mpu_address_map; }
 #endif
 
@@ -115,10 +121,27 @@ public:
 	const MachineProgram *program() { return &loaded_program.table; }
 
 private:
+	class ScopedMachineBinding final {
+	public:
+		explicit ScopedMachineBinding(AthrillMachine *machine, bool keep = false)
+			: previous(athrill_exchange_thread_machine(machine)), restore(!keep) {}
+		~ScopedMachineBinding()
+		{
+			if (restore) {
+				(void)athrill_exchange_thread_machine(previous);
+			}
+		}
+		ScopedMachineBinding(const ScopedMachineBinding &) = delete;
+		ScopedMachineBinding &operator=(const ScopedMachineBinding &) = delete;
+
+	private:
+		void *previous;
+		bool restore;
+	};
 	AthrillMachine() = default;
 	~AthrillMachine() = default;
 	static AthrillMachine process_machine;
-	static Handle create_impl(const CmdOptionType &, MachineError &, bool process);
+	static Handle create_impl(const CmdOptionType &, MachineError &, bool process, const AthrillStateDisks *);
 	FILE *console = nullptr;
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	FILE *console_log = nullptr;
@@ -129,6 +152,7 @@ private:
 	FILE *diagnostics = nullptr;
 	uint32 machine_index = 0U;
 	bool initialized = false;
+	bool ended = false;
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	std::vector<void *> debug_arrays;
 	void *process_state_plugin = nullptr;

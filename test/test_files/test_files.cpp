@@ -48,7 +48,10 @@ send "x"
 		&& file.machines[0].words[2] == "two words/a.elf", "words");
 	check(file.steps[1].text == std::string("a\n\r\t\\\"\0é", 9) && file.steps[1].duration == 1000, "text");
 	check(file.steps[0].duration == 9000000000ULL && file.steps[3].duration == 3000000, "time");
+	auto save = parse("machine a first\nmachine b second\nsave \"a directory\"");
+	check(save.steps[0].kind == TestStep::Kind::save && save.steps[0].text == "a directory", "save");
 	const char *bad[] = {
+		"save", "a: save \"dir\"", "save \"\"", "save \"dir\" extra", "save \"a\\x00b\"",
 		"options --time x", "machine a x", "machine b", "machine b \"x", "machine b ${ATHRILL_TEST_UNSET}",
 		"machine b ${", "machine b --machine", "machine b --console tcp", "machine b --console-port=10",
 		"unknown", "wait x", "wait \"\"", "wait \"x", "wait \"x\\", "wait \"\\xG1\"", "wait \"\\x0\"",
@@ -294,6 +297,7 @@ const AthrillCpuModule module = {
 		return size;
 	},
 	[](const AthrillCpuMachine *) -> const char * { return nullptr; },
+	nullptr, nullptr, nullptr,
 };
 
 void repeat()

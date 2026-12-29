@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 
 namespace {
 using Kind = TestStep::Kind;
@@ -104,6 +105,12 @@ bool TestRun::advance(const Send &send)
 	const auto &step = file.steps[index];
 	auto &console = consoles[step.machine];
 	switch (step.kind) {
+	case Kind::save:
+		if (!send) {
+			return false;
+		}
+		saves.push_back(&step);
+		return true;
 	case Kind::limit:
 		limit = step.duration;
 		return true;
@@ -122,14 +129,21 @@ bool TestRun::advance(const Send &send)
 		watches.pop_back();
 		return true;
 	case Kind::wait: {
-		size_t found = console.output.find(step.text, console.cursor);
+		size_t found = console.output.find(step.text, console.cursor + console.searched);
 		if (found != console.output.npos) {
 			console.cursor = found + step.text.size();
+			console.searched = 0;
 			return true;
 		}
 		// A later wait may start anywhere after the last match. This wait only needs the possible prefix.
 		if (console.output.size() - console.cursor >= step.text.size()) {
-			console.cursor = console.output.size() - step.text.size() + 1;
+			size_t next = console.output.size() - step.text.size() + 1;
+			if (retaining) {
+				console.searched = next - console.cursor;
+			}
+			else {
+				console.cursor = next;
+			}
 		}
 		uint64_t timeout = step.timed ? step.duration : limit;
 		if (now - start >= timeout) {
@@ -180,7 +194,7 @@ bool TestRun::run(const Send &send, bool final)
 			if (!reason.empty()) {
 				return true;
 			}
-			if (step.kind != Kind::pause && consoles[step.machine].ended) {
+			if (step.kind != Kind::pause && step.kind != Kind::save && consoles[step.machine].ended) {
 				return fail(file.machines[step.machine].name + " has ended", &step);
 			}
 			return final && fail("all machines have ended", &step);
@@ -291,6 +305,60 @@ void TestRun::finish(bool interrupted)
 		run({}, true);
 	}
 	close();
+}
+
+TestState TestRun::state() const
+{
+	TestState result;
+	result.limit = limit;
+	for (const auto &console : consoles) {
+		result.consoles.push_back({console.output.substr(console.cursor), console.line, console.recorded});
+	}
+	return result;
+}
+
+void TestRun::restore(uint64_t time, const TestState &state)
+{
+	now = time;
+	if (!state.consoles.empty()) {
+		limit = state.limit;
+		for (size_t i = 0; i < consoles.size(); i++) {
+			auto &console = consoles[i];
+			const auto &saved = state.consoles[i];
+			console.output = saved.output;
+			console.line = saved.line;
+			console.recorded = saved.recorded;
+			console.last = time;
+		}
+	}
+}
+
+std::vector<const TestStep *> TestRun::take_saves()
+{
+	return std::exchange(saves, {});
+}
+
+void TestRun::save_failed(const TestStep &step)
+{
+	fail("cannot save " + step.text, &step);
+	point = false;
+	if (!done) {
+		close();
+	}
+	size_t failed_index = static_cast<size_t>(&step - file.steps.data());
+	count -= std::min(count, index - failed_index);
+	index = failed_index;
+	if (recording) {
+		auto event = std::find_if(record.begin(), record.end(), [&](const TestEvent &entry) {
+			return entry.kind == TestEvent::Kind::step && entry.text == std::to_string(step.line) + ": " + step.source;
+		});
+		if (event != record.end()) {
+			event->text += " (failed)";
+			record.erase(std::remove_if(event + 1, record.end(), [](const TestEvent &entry) {
+				return entry.kind == TestEvent::Kind::step;
+			}), record.end());
+		}
+	}
 }
 
 std::string TestRun::tail(size_t machine) const

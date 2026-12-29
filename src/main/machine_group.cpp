@@ -46,11 +46,11 @@ bool MachineGroup::open_outputs(size_t index)
 	return true;
 }
 
-int MachineGroup::create(size_t index)
+int MachineGroup::create(size_t index, const AthrillStateDisks *disks)
 {
 	MachineError error;
 
-	machine = AthrillMachine::create(*options, error);
+	machine = AthrillMachine::create(*options, error, disks);
 	if (!machine) {
 		std::fprintf(stderr, "ERROR: machine group %zu: creation failed\n", index);
 		return error.exit_status;

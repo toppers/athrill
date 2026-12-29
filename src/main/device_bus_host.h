@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "athrill_device_bus.h"
+#include "athrill_state.h"
 
 /*
  * athrill3's side of athrill-device-bus, a library that athrill-device builds (inc/athrill_device_bus.h): it loads the
@@ -26,7 +27,8 @@ public:
 	// <name>=<other>: the devices of the machine that ask for bus name get other. False: it is not of this form.
 	bool rename(size_t machine, const char *words);
 	// Before the machines are made. window_ns is 0 when they do not wait for each other. False: it said why.
-	bool load(size_t machine_num, uint64_t window_ns);
+	bool load(size_t machine_num, uint64_t window_ns, bool snapshots = false);
+	void state(const AthrillStateParts *parts);
 	// All machines wait at boundary.
 	void work(AthrillSimTime boundary);
 	// For the machines. An open() renames the bus.
@@ -38,6 +40,7 @@ public:
 	void close();
 
 private:
+	AthrillDeviceBusState save_state = nullptr;
 	struct Rename {
 		size_t machine;
 		std::string name;

@@ -15,6 +15,16 @@ struct TestEvent {
 	std::string text;
 };
 
+struct TestState {
+	struct Console {
+		std::string output;
+		std::string line;
+		size_t recorded;
+	};
+	uint64_t limit = 0;
+	std::vector<Console> consoles;
+};
+
 class TestRun {
 public:
 	using Send = std::function<uint32_t(size_t, const uint8_t *, uint32_t)>;
@@ -28,6 +38,12 @@ public:
 	void ended(size_t machine, int status);
 	bool boundary(AthrillSimTime time, const Send &send);
 	void finish(bool interrupted);
+	TestState state() const;
+	void restore(uint64_t time, const TestState &state);
+	std::vector<const TestStep *> take_saves();
+	void save_failed(const TestStep &step);
+	bool finished() const { return done; }
+	void retain_output() { retaining = true; }
 
 	const TestFile &file;
 	uint64_t time() const { return now; }
@@ -41,6 +57,7 @@ private:
 	struct Console {
 		std::string output;
 		size_t cursor = 0;
+		size_t searched = 0;
 		std::string line;
 		size_t recorded = 0;
 		std::deque<std::string> history;
@@ -66,7 +83,9 @@ private:
 
 	std::vector<Console> consoles;
 	std::vector<Watch> watches;
+	std::vector<const TestStep *> saves;
 	bool recording;
+	bool retaining = false;
 	std::vector<TestEvent> record;
 	const TestCase *choice;
 	size_t end;

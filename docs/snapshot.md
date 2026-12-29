@@ -80,7 +80,7 @@ computes are completed, and their unread results are saved.
 ```text
 ready/
   snapshot.json
-  0/cpu.bin  0/clock.bin  0/runtime.bin  0/c0000000.mem  0/device-003.bin  0/disk-0.mem
+  0/cpu.bin  0/clock.bin  0/runtime.bin  0/c0000000.mem  0/part-6.bin  0/disk-0.mem
   bus.bin
 ```
 
@@ -94,9 +94,9 @@ The file names are for people. Only `snapshot.json` says what a file is.
   "programs": {
     "system": "macos-arm64",
     "core": "...",
-    "machines": [{"arch": "arm926", "target": "..."}],
+    "machines": [{"arch": "arm926", "core": "...", "target": "..."}],
     "bus": null,
-    "physics": {"file": "libexample.dylib", "sha256": "..."}
+    "physics": {"cycle_ns": 1000000, "sha256": "..."}
   },
   "machines": [{
     "inputs": [
@@ -110,7 +110,7 @@ The file names are for people. Only `snapshot.json` says what a file is.
       {"kind": "clock", "name": "", "type": "athrill", "version": 1, "file": "0/clock.bin", "size": 41, "sha256": "..."},
       {"kind": "memory", "name": "0xc0000000", "type": "blocks", "version": 1, "file": "0/c0000000.mem", "size": 81944, "sha256": "..."},
       {"kind": "runtime", "name": "", "type": "athrill-device", "version": 1, "file": "0/runtime.bin", "size": 210, "sha256": "..."},
-      {"kind": "device", "name": "/soc/serial@1d0c000", "type": "ti,am1808-uart", "version": 1, "file": "0/device-003.bin", "size": 97, "sha256": "..."},
+      {"kind": "device", "name": "/soc/serial@1d0c000", "type": "ti,am1808-uart", "version": 1, "file": "0/part-6.bin", "size": 97, "sha256": "..."},
       {"kind": "disk", "name": "DEVICE_CONFIG_SDCARD_IMAGE", "type": "blocks", "version": 1, "file": "0/disk-0.mem", "size": 1048616, "sha256": "..."},
       {"kind": "noise", "name": "/body/gyro", "type": "...", "version": 1, "values": {"seed": 7, "drift": 0.0125}}
     ]

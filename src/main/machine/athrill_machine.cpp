@@ -124,6 +124,11 @@ void *athrill_current_thread_machine(void)
 	return &AthrillMachine::current();
 }
 
+std_bool athrill_machine_restoring(void)
+{
+	return AthrillMachine::current().config.restoring;
+}
+
 void *athrill_exchange_thread_machine(void *machine)
 {
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
@@ -246,27 +251,6 @@ void athrill_bind_terminate_thread(void)
 #endif
 }
 
-namespace {
-class ScopedMachineBinding final {
-public:
-	explicit ScopedMachineBinding(AthrillMachine *machine, bool keep = false)
-		: previous(athrill_exchange_thread_machine(machine)), restore(!keep) {}
-	~ScopedMachineBinding()
-	{
-		if (restore) {
-			(void)athrill_exchange_thread_machine(previous);
-		}
-	}
-
-	ScopedMachineBinding(const ScopedMachineBinding &) = delete;
-	ScopedMachineBinding &operator=(const ScopedMachineBinding &) = delete;
-
-private:
-	void *previous;
-	bool restore;
-};
-}
-
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 static uint32 next_machine_index;
 // Keep the process-state plugin loaded from create(), before the device runtime opens it.
@@ -370,17 +354,19 @@ void AthrillMachine::Release::operator()(AthrillMachine *machine) const
 #endif
 }
 
-AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, MachineError &error)
+AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, MachineError &error,
+	const AthrillStateDisks *disks)
 {
-	return create_impl(options, error, false);
+	return create_impl(options, error, false, disks);
 }
 
 AthrillMachine::Handle AthrillMachine::create_process(const CmdOptionType &options, MachineError &error)
 {
-	return create_impl(options, error, true);
+	return create_impl(options, error, true, nullptr);
 }
 
-AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options, MachineError &error, bool process)
+AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options, MachineError &error, bool process,
+	const AthrillStateDisks *disks)
 {
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	// Loading also writes the process's formatted startup log.
@@ -446,6 +432,8 @@ AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options,
 	program.table.host_functions = &program.host_functions;
 	machine->clock.set_end_clock(ULLONG_MAX);
 	machine->options = &options;
+	machine->config.disks = disks;
+	machine->config.restoring = disks != nullptr;
 	AthrillAddrType entry_addr = 0U;
 	if (options.fifocfgpath != nullptr) {
 		if (cpuemu_set_comm_fifocfg(options.fifocfgpath) != STD_E_OK) {
@@ -609,6 +597,9 @@ MachineError AthrillMachine::start_background()
 #endif
 	cpuemu_set_cpu_end_clock(options.hakoniwa_asset_name != nullptr && options.timeout == 0
 		? ULLONG_MAX : options.timeout);
+	if (config.restoring) {
+		configure_before_run();
+	}
 	if (options.hakoniwa_asset_name != nullptr) {
 		hakoniwa_elf_data = (uint8 *)options.load_file.data;
 		hakoniwa_elf_size = options.load_file.size;
@@ -631,6 +622,7 @@ int AthrillMachine::run()
 	}
 	ScopedMachineBinding binding(this);
 	(void)cpuemu_thread_run(NULL);
+	ended = true;
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	if (!is_process()) {
 		target_machine_finish();
@@ -647,6 +639,7 @@ int AthrillMachine::run()
 
 int AthrillMachine::reset()
 {
+	ended = false;
 	ScopedMachineBinding binding(this);
 	if (!is_process()) {
 		if (!initialized || options->is_binary_data
