@@ -111,17 +111,13 @@ inline uint64_t get(std::istream &in, unsigned size = 8)
 	return n;
 }
 
-inline bool zero(const uint8_t *data, size_t size)
-{
-	return std::all_of(data, data + size, [](uint8_t b) { return b == 0; });
-}
-
 inline void pack(std::ostream &out, uint64_t size, const uint8_t *memory)
 {
 	put(out, size);
 	for (uint64_t offset = 0; offset < size;) {
 		size_t count = static_cast<size_t>(std::min<uint64_t>(4096, size - offset));
-		if (!zero(memory + offset, count)) {
+		const auto *block = memory + offset;
+		if (std::any_of(block, block + count, [](uint8_t b) { return b != 0; })) {
 			put(out, offset);
 			write(out, memory + offset, count);
 		}

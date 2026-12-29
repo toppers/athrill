@@ -54,16 +54,8 @@ Json noise_value(AthrillStateType type, uint64_t bits)
 	switch (type) {
 	case ATHRILL_STATE_TYPE_F32: return real<float>(bits);
 	case ATHRILL_STATE_TYPE_F64: return real<double>(bits);
-	case ATHRILL_STATE_TYPE_S32: return Json(Json::number, std::to_string(static_cast<int32_t>(bits)));
-	case ATHRILL_STATE_TYPE_S64:
-		if (static_cast<int64_t>(bits) < 0) {
-			return bits < UINT64_MAX - (1ULL << 53) + 1 ? Json(hex(bits))
-				: Json(Json::number, std::to_string(static_cast<int64_t>(bits)));
-		}
-		break;
-	default: break;
+	default: return number(bits);
 	}
-	return number(bits);
 }
 
 uint64_t noise_bits(AthrillStateType type, const Json &value)
@@ -77,17 +69,6 @@ uint64_t noise_bits(AthrillStateType type, const Json &value)
 	if (value.kind == Json::string) {
 		require(value.text.size() <= 16, "value out of range");
 		return integer(value.text, 16);
-	}
-	if (type == ATHRILL_STATE_TYPE_S32 || type == ATHRILL_STATE_TYPE_S64) {
-		int64_t n = 0;
-		auto end = value.text.data() + value.text.size();
-		auto result = std::from_chars(value.text.data(), end, n);
-		require(result.ec == std::errc() && result.ptr == end, "invalid signed integer");
-		if (type == ATHRILL_STATE_TYPE_S32) {
-			require(n >= INT32_MIN && n <= INT32_MAX, "signed integer too large");
-			return static_cast<uint32_t>(n);
-		}
-		return static_cast<uint64_t>(n);
 	}
 	return value.u64();
 }
@@ -282,6 +263,7 @@ uint64_t Store::value(const char *name, AthrillStateType type, void *field, uint
 			std::memcpy(&bits, field, bytes);
 		}
 		if (current->kind == "noise") {
+			require(type != ATHRILL_STATE_TYPE_S32 && type != ATHRILL_STATE_TYPE_S64, "signed noise value");
 			require(fields.insert(name).second, "duplicate noise value");
 			auto &values = current->values.members;
 			if (api.mode == ATHRILL_STATE_SAVE) {
@@ -467,13 +449,9 @@ bool Store::open(const std::string &dir, const std::map<std::string, uint64_t> &
 		root = dir;
 		std::ifstream in(root / "snapshot.json", std::ios::binary);
 		require(in.is_open(), "cannot open snapshot.json");
-		std::string text;
-		char buffer[8192];
-		while (in.read(buffer, sizeof(buffer)) || in.gcount() != 0) {
-			text.append(buffer, static_cast<size_t>(in.gcount()));
-		}
-		require(in.eof() && !in.bad(), "cannot read snapshot.json");
-		read_manifest(Reader(text).read());
+		std::ostringstream text;
+		require(bool(text << in.rdbuf()), "cannot read snapshot.json");
+		read_manifest(Reader(text.str()).read());
 		if (!ok()) {
 			return false;
 		}

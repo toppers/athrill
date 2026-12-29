@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <map>
 #include <stdexcept>
@@ -15,11 +16,6 @@ inline void require(bool ok, const std::string &reason)
 	if (!ok) {
 		throw std::runtime_error(reason);
 	}
-}
-
-inline bool digit(char c)
-{
-	return c >= '0' && c <= '9';
 }
 
 inline uint64_t integer(std::string_view text, int base = 10)
@@ -189,14 +185,6 @@ class Reader {
 		return out;
 	}
 
-	void digits()
-	{
-		require(digit(peek()), "expected a digit");
-		while (digit(peek())) {
-			input.remove_prefix(1);
-		}
-	}
-
 	Json value(unsigned depth)
 	{
 		require(depth <= 16, "JSON too deep");
@@ -232,21 +220,11 @@ class Reader {
 		if (peek() == '"') {
 			return Json(string());
 		}
-		auto start = input;
-		eat('-');
-		if (!eat('0')) {
-			digits();
-		}
-		if (eat('.')) {
-			digits();
-		}
-		if (eat('e') || eat('E')) {
-			if (!eat('+')) {
-				eat('-');
-			}
-			digits();
-		}
-		return Json(Json::number, std::string(start.substr(0, start.size() - input.size())));
+		auto size = std::min(input.find_first_not_of("+-.0123456789Ee"), input.size());
+		require(size != 0, "expected a value");
+		std::string number(input.substr(0, size));
+		input.remove_prefix(size);
+		return Json(Json::number, std::move(number));
 	}
 
 public:
