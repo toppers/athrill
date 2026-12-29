@@ -100,7 +100,7 @@ std::string filename(const Part &part, size_t index)
 		return prefix + part.name.substr(2) + ".mem";
 	}
 	if (part.name.empty() && (part.kind == "cpu" || part.kind == "clock" || part.kind == "console"
-		|| part.kind == "runtime" || part.kind == "memory-map" || part.kind == "bus" || part.kind == "world"
+		|| part.kind == "board" || part.kind == "memory-map" || part.kind == "bus" || part.kind == "world"
 		|| part.kind == "test")) {
 		return prefix + part.kind + ".bin";
 	}

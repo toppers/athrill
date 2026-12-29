@@ -88,7 +88,7 @@ computes are completed, and their unread results are saved.
 ready/
   snapshot.json
   0/cpu.bin  0/clock.bin  0/console.bin  0/memory-map.bin  0/c0000000.mem
-  0/runtime.bin  0/part-6.bin  0/part-7.bin
+  0/board.bin  0/part-6.bin  0/part-7.bin
   bus.bin  test.bin
 ```
 
@@ -121,7 +121,7 @@ For `part-6.bin`, the 6 counts from zero across all machines and then the shared
       {"kind": "console", "name": "", "type": "athrill", "version": 1, "file": "0/console.bin", "size": 8, "sha256": "..."},
       {"kind": "memory-map", "name": "", "type": "athrill", "version": 1, "file": "0/memory-map.bin", "size": 12, "sha256": "..."},
       {"kind": "memory", "name": "0xc0000000", "type": "blocks", "version": 1, "file": "0/c0000000.mem", "size": 82088, "sha256": "..."},
-      {"kind": "runtime", "name": "", "type": "athrill-device", "version": 1, "file": "0/runtime.bin", "size": 210, "sha256": "..."},
+      {"kind": "board", "name": "", "type": "athrill-device", "version": 1, "file": "0/board.bin", "size": 210, "sha256": "..."},
       {"kind": "device", "name": "/soc/serial@1d0c000", "type": "ti,am1808-uart", "version": 1, "file": "0/part-6.bin", "size": 97, "sha256": "..."},
       {"kind": "device", "name": "/soc/mmc/sd-card", "type": "zephyr,sdmmc-disk", "version": 1, "file": "0/part-7.bin", "size": 177, "sha256": "..."},
       {"kind": "noise", "name": "/body/gyro", "type": "...", "version": 1, "values": {"seed": 7, "drift": 0.0125}}
