@@ -303,16 +303,20 @@ that owns a list saves it. The state of the world itself is a part `world`, from
 
 ### Sensors and noise
 
-A measured value follows from the true value, the time and the noise. The owner of a sensor saves its last values and
-the time of the next one. The noise is a part `noise` with its seed, the generator's present state and the present
-drift, readable in the JSON. It is put back at once and not by drawing again. A sensor with a delay or a filter has a
-history and saves it as a part of its own. A sensor library that has neither function is refused.
+A measured value follows from the true value, the time and the noise. A sensor has two parts:
+
+- `sensor`, a file: the time of the next measurement, the held value, the present state of its random generators, the
+  seed they were made from, offsets drawn at the start, and the history of a delay or a filter.
+- `noise`, readable in the JSON: only the seed and the present drift.
+
+The generators are put back at once and not by drawing again. A sensor library without these functions is refused.
 
 `--noise-seed` gives the noise another seed on restore. The world, the machines and all values up to the moment are then
 the same, and only the noise from there on differs. The drift goes on from its present value. A name that the snapshot
-does not have is an error.
+does not have is an error. The sensor sees that the seed is not that of its generators, and starts them anew on LOADED.
+Offsets drawn at the start stay.
 
-*The exact members follow the classification of the sensors in hakoniwa-robot-runtime#101.*
+Generators of another C++ standard library go on with other numbers, so the sensor saves its name and refuses another.
 
 ## Normal runs
 
