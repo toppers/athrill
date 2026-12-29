@@ -3,6 +3,7 @@
 
 #include "test_file.h"
 #include "athrill_sim_time.h"
+#include "athrill_state.h"
 
 #include <deque>
 #include <functional>
@@ -28,6 +29,12 @@ public:
 	void ended(size_t machine, int status);
 	bool boundary(AthrillSimTime time, const Send &send);
 	void finish(bool interrupted);
+	void state(const AthrillStateParts *parts);
+	void restore(uint64_t time);
+	std::vector<const TestStep *> take_saves();
+	void save_failed(const TestStep &step);
+	bool finished() const { return done; }
+	void retain_output() { retaining = true; }
 
 	const TestFile &file;
 	uint64_t time() const { return now; }
@@ -41,6 +48,7 @@ private:
 	struct Console {
 		std::string output;
 		size_t cursor = 0;
+		size_t searched = 0;
 		std::string line;
 		size_t recorded = 0;
 		std::deque<std::string> history;
@@ -66,7 +74,9 @@ private:
 
 	std::vector<Console> consoles;
 	std::vector<Watch> watches;
+	std::vector<const TestStep *> saves;
 	bool recording;
+	bool retaining = false;
 	std::vector<TestEvent> record;
 	const TestCase *choice;
 	size_t end;

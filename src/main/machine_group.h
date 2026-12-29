@@ -15,7 +15,7 @@ public:
 	bool parse(int argc, const char *argv[], size_t index);
 	bool open_outputs(size_t index);
 	// Returns an exit status.
-	int create(size_t index);
+	int create(size_t index, const char *directory, bool restoring);
 
 	ConsoleMode console_mode = CONSOLE_DEFAULT;
 

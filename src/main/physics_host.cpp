@@ -11,7 +11,7 @@ PhysicsHost::~PhysicsHost()
 	}
 }
 
-bool PhysicsHost::load(uint64_t window_ns)
+bool PhysicsHost::load(uint64_t window_ns, bool snapshots, bool restoring)
 {
 	if (!is_used()) {
 		return true;
@@ -28,8 +28,10 @@ bool PhysicsHost::load(uint64_t window_ns)
 			static_cast<unsigned long long>(cycle_us), static_cast<unsigned long long>(window_ns / 1000U));
 		return false;
 	}
+	void *extra = nullptr;
 	auto function = reinterpret_cast<AthrillPhysicsModuleFunction>(
-		load_module_symbol(path, ATHRILL_PHYSICS_MODULE_SYMBOL));
+		load_module_symbol(path, ATHRILL_PHYSICS_MODULE_SYMBOL, snapshots ? ATHRILL_PHYSICS_STATE_SYMBOL : nullptr, &extra));
+	save_state = reinterpret_cast<AthrillPhysicsState>(extra);
 	if (function == nullptr) {
 		return false;
 	}
@@ -38,6 +40,12 @@ bool PhysicsHost::load(uint64_t window_ns)
 		std::fprintf(stderr, "ERROR: %s has another physics interface than athrill3\n", path.c_str());
 		return false;
 	}
+	if (restoring) {
+		load_module_symbol(path, ATHRILL_PHYSICS_MODULE_SYMBOL, ATHRILL_PHYSICS_RESTORING_SYMBOL, &extra);
+		if (extra != nullptr) {
+			reinterpret_cast<AthrillPhysicsRestoring>(extra)();
+		}
+	}
 	if (found->open(cycle_us * 1000U) == 0) {
 		return false;
 	}
@@ -45,7 +53,7 @@ bool PhysicsHost::load(uint64_t window_ns)
 	return true;
 }
 
-bool PhysicsHost::ready()
+bool PhysicsHost::ready(bool restoring)
 {
 	if (module == nullptr) {
 		return true;
@@ -53,8 +61,21 @@ bool PhysicsHost::ready()
 	if (module->ready() == 0) {
 		return false;
 	}
-	module->work({0});
+	if (!restoring) {
+		module->work({0});
+	}
 	return true;
+}
+
+void PhysicsHost::state(const AthrillStateParts *parts)
+{
+	if (save_state != nullptr) {
+		save_state(parts);
+	}
+	else if (is_used()) {
+		auto name = path.substr(path.find_last_of("/\\") + 1);
+		parts->refuse(parts->context, "physics", name.c_str(), "no snapshot support");
+	}
 }
 
 void PhysicsHost::work(AthrillSimTime boundary)

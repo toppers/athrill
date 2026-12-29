@@ -6,6 +6,7 @@
 
 #include "athrill_device_bus.h"
 #include "athrill_sim_time.h"
+#include "athrill_state.h"
 
 /*
  * A CPU module: a target together with its own copy of the Athrill core, in a
@@ -22,7 +23,7 @@ extern "C" {
 
 #define ATHRILL_CPU_MODULE_MAGIC 0x4D435041U
 /* Counts up with every change of this file: host and module must have the same. */
-#define ATHRILL_CPU_MODULE_ABI 7U
+#define ATHRILL_CPU_MODULE_ABI 8U
 #define ATHRILL_CPU_MODULE_SYMBOL "athrill_cpu_module"
 
 typedef struct AthrillCpuMachine AthrillCpuMachine;
@@ -108,6 +109,18 @@ typedef struct {
 	uint32_t (*console_input)(AthrillCpuMachine *machine, const uint8_t *data, uint32_t size);
 	/* Before run. NULL means this machine can be copied. */
 	const char *(*copy_refusal)(const AthrillCpuMachine *machine);
+	/* After create, before load, for a run with snapshots. The directory for disk changes lasts until destroy.
+	 * On restore keep outputs quiet until LOADED. */
+	void (*snapshots)(AthrillCpuMachine *machine, const char *directory, int restoring);
+	/*
+	 * The machine's parts, in a fixed order. ASK and SAVE: at a boundary, with the machine waiting, by any thread.
+	 * CHECK, LOAD and LOADED: after start and before run, which then goes on from the restored clock.
+	 */
+	void (*state)(AthrillCpuMachine *machine, const AthrillStateParts *parts);
+	/* After load. Each item is text, or file bytes if contents is nonzero.
+	 * The value is valid during the call. */
+	void (*identity)(const AthrillCpuMachine *machine, void *context,
+		void (*item)(void *context, const char *name, const void *value, size_t size, int contents));
 } AthrillCpuModule;
 
 typedef const AthrillCpuModule *(*AthrillCpuModuleFunction)(void);

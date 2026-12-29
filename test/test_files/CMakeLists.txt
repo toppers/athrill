@@ -8,7 +8,8 @@ set(main ../../src/main)
 add_executable(test_files test_files.cpp
   ${main}/test/test_file.cpp ${main}/test/test_run.cpp ${main}/test/test_report.cpp
   ${main}/process_copy.cpp ${main}/test/test_copies.cpp
-  ${main}/machine_modules.cpp ${main}/machine_cli.cpp ${main}/athrill_conductor.cpp
+  ${main}/machine_modules.cpp ${main}/snapshot/store.cpp ${main}/snapshot/manifest.cpp
+  ${main}/machine_cli.cpp ${main}/athrill_conductor.cpp
   ${main}/device_bus_host.cpp ${main}/physics_host.cpp ../../src/lib/shared_library.c)
 target_compile_features(test_files PRIVATE cxx_std_17)
 target_include_directories(test_files PRIVATE ${main} ../../src/inc ../../src/lib)

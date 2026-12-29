@@ -1,0 +1,128 @@
+# File, member, reason
+cpuemu.cpp MachineClock.configured configure_before_run sets this before CHECK on restore.
+cpuemu.cpp MachineClock.started start_timing starts a new host clock on run.
+cpuemu.cpp MachineClock.process Process machines are refused.
+cpuemu.cpp MachineClock.stop_requested A stop request prevents a save.
+cpuemu.cpp MachineClock.failed A failure prevents a save.
+cpuemu.cpp MachineClock.console_stdio Selected by the new console mode.
+cpuemu.cpp MachineClock.device_clock MachineClock::state saves the DeviceClockType values.
+cpuemu.cpp MachineClock.console_input ConsoleInputQueue::state saves the stamped bytes.
+cpuemu.cpp MachineClock.console_pending ConsoleInputQueue::state saves the unstamped bytes.
+cpuemu.cpp MachineClock.entry_addr Set by the program loader before configuring the CPU.
+cpuemu.cpp MachineClock.max_batch_clocks configure_cpu reads the setting and applies the target limit.
+cpuemu.cpp MachineClock.real_time configure_cpu reads DEBUG_FUNC_REAL_TIME.
+cpuemu.cpp MachineClock.progress_msec configure_cpu reads DEBUG_FUNC_PROGRESS_MSEC.
+cpuemu.cpp MachineClock.end_clock start_background sets the new timeout. CHECK requires it to be later.
+cpuemu.cpp MachineClock.scheduler MachineClock::state saves the AthrillCoreScheduler members.
+cpuemu.cpp MachineClock.real_time_start start_timing reads the new host steady clock.
+cpuemu.cpp MachineClock.real_time_next_clock Pacing starts again at the restored clock.
+cpuemu.cpp MachineClock.timing_base LOAD sets the origin for pacing and progress to the restored clock.
+cpuemu.cpp MachineClock.progress_next_clock Progress reports start again at the restored clock.
+cpuemu.cpp MachineClock.time_gate The host installs the conductor callback before start.
+cpuemu.cpp MachineClock.time_gate_context The host supplies the new conductor client.
+cpuemu.cpp MachineClock.time_gate_clock LOAD uses the restored clock to ask for the next window on first entry.
+cpuemu.cpp DeviceClockType.elaps_tv Host elapsed time reset by cpuemu_init.
+cpuemu.cpp DeviceClockType.start_tv Host timestamp for elapsed time measurements.
+cpuemu.cpp DeviceClockType.enable_skip configure_cpu reads DEBUG_FUNC_ENABLE_SKIP_CLOCK.
+cpuemu.cpp DeviceClockType.target_device device_init links the new target device.
+cpuemu.cpp CpuCoreType.core arm926_core_state saves the target core in the CPU part.
+cpuemu.cpp CpuType.cpu_freq Set at creation and checked by identity.
+cpuemu.cpp CpuType.current_core target_cpu_state selects the sole ARM926 core on LOADED.
+cpuemu.cpp CpuType.core_id_num cpuemu_init uses the options or the target default. Identity checks the count.
+cpuemu.cpp CpuType.cores The clock part saves elaps and the CPU part saves the target core.
+cpuemu.cpp CpuType.cached_code_num ARM926 uses its own decode pages. This count stays zero.
+cpuemu.cpp CpuType.cached_code ARM926 uses its own decode pages. This pointer stays null.
+cpuemu.cpp CpuType.last_cached_code ARM926 uses its own decode pages. This pointer stays null.
+cpuemu.cpp CpuType.memory Host arena for program and debug tables rebuilt by the loader.
+cpuemu.cpp AthrillMemHeadType.headp First host block allocated by athrill_mem_alloc_from.
+cpuemu.cpp AthrillMemHeadType.currp Current host block allocated by athrill_mem_alloc_from.
+cpuemu.cpp CpuType.halt The target registers its halt policy and initialization reads the settings.
+cpuemu.cpp AthrillIdleSpinHaltState.ops cpu_init registers the target's halt callbacks.
+cpuemu.cpp AthrillIdleSpinHaltState.idle_pc read_idle_function finds the configured ELF symbol at startup.
+cpuemu.cpp AthrillIdleSpinHaltState.spin_halt read_spin_halt and device_init apply the settings and target default.
+cpuemu.cpp CpuType.target_state The target visits its own device and CPU parts.
+cpuemu.cpp TargetCpuStateType.device The ARM926 checker covers TargetDeviceState in device.c.
+
+console_input.cpp ConsoleInputBuffer.head LOAD starts at slot zero and restores the bytes in order.
+console_input.cpp ConsoleInputQueue.input_ring saved as byte in queue order.
+console_input.cpp ConsoleInputQueue.ring_read LOAD starts the queue at zero.
+console_input.cpp ConsoleInputQueue.ring_write saved as queued relative to ring_read.
+console_input.cpp ConsoleInputQueue.input_pending LOAD sets the flag from the queued count.
+console_input.cpp ConsoleInputQueue.stopping start_group clears the flag for a new reader.
+console_input.cpp ConsoleInputQueue.group_reader The terminal reader belongs to the new host connection.
+
+machine_state.cpp AthrillMachine.copy_refusal Plugin capability checked at creation for process copies.
+machine_state.cpp AthrillMachine.console_output The host registers its output callback.
+machine_state.cpp AthrillMachine.console_context The host supplies the callback context.
+machine_state.cpp AthrillMachine.clock The clock and console parts visit MachineClock.
+machine_state.cpp AthrillMachine.config Rebuilt from startup options and configuration files.
+machine_state.cpp AthrillMachine.device_bus The host binds the bus before start. The bus has its own part.
+machine_state.cpp AthrillMachine.console The new run binds its console stream.
+machine_state.cpp AthrillMachine.console_log The module opens a new log on LOADED.
+machine_state.cpp AthrillMachine.endpoint The host creates a new console connection.
+machine_state.cpp AthrillMachine.diagnostics The module binds its new diagnostic stream.
+machine_state.cpp AthrillMachine.machine_index Assigned in creation order for the new group.
+machine_state.cpp AthrillMachine.initialized start_background sets it. ASK refuses an uninitialized machine.
+machine_state.cpp AthrillMachine.ended ASK refuses an ended machine.
+machine_state.cpp AthrillMachine.debug_arrays Host allocations tracked for cleanup.
+machine_state.cpp AthrillMachine.process_state_plugin Library handle acquired at creation.
+machine_state.cpp AthrillMachine.device_cleanup Cleanup function registered by the new device.
+machine_state.cpp AthrillMachine.device_cleanup_context Context supplied with the cleanup function.
+machine_state.cpp AthrillMachine.cpu_storage The CPU and clock parts visit CpuType.
+machine_state.cpp AthrillMachine.mpu_storage The memory-map and memory parts visit the map and its data.
+machine_state.cpp AthrillMachine.loaded_program The loader rebuilds the tables from the program.
+machine_state.cpp AthrillMachine.options Borrowed from the new invocation.
+machine_state.cpp AthrillMachine.hakoniwa_elf_data ASK refuses Hakoniwa.
+machine_state.cpp AthrillMachine.hakoniwa_elf_size ASK refuses Hakoniwa.
+machine_state.cpp AthrillMachine.hakoniwa_memmap ASK refuses Hakoniwa.
+machine_state.cpp AthrillMachineDeviceBus.ops Host bus functions set by set_device_bus.
+machine_state.cpp AthrillMachineDeviceBus.bus Host bus instance set by set_device_bus.
+machine_state.cpp AthrillMachineDeviceBus.machine The host passes the group index to set_device_bus.
+
+machine_state.cpp MachineConfig.changes_directory The host supplies a private directory for this run.
+machine_state.cpp MachineConfig.restoring Set from the restore request and cleared on LOADED.
+machine_state.cpp MachineConfig.memory_map load_memmap reads the checked memory map file again.
+machine_state.cpp MachineConfig.debug_options configure_cpu reads the settings before CHECK.
+machine_state.cpp MachineConfig.is_cui_mode ASK refuses the debugger.
+machine_state.cpp MachineConfig.fifo_paths ASK refuses FIFO serial.
+machine_state.cpp MachineConfig.fifo_config_file ASK refuses FIFO serial.
+machine_state.cpp MachineConfig.device_parameters load_devcfg parses the configuration for this run.
+machine_state.cpp MachineConfig.device_config_buffer Input buffer for load_devcfg.
+machine_state.cpp MachineConfig.device_config_tokens Parser storage for load_devcfg.
+machine_state.cpp MachineConfig.device_config_file Host file used by load_devcfg.
+machine_state.cpp MachineConfig.memory_config_file Host file used by load_memmap.
+machine_state.cpp MachineConfig.memory_config_buffer Input buffer for load_memmap.
+machine_state.cpp MachineConfig.memory_config_tokens Parser storage for load_memmap.
+machine_state.cpp MachineConfig.rom_parameter_tokens Startup parsing of ROM overrides. The memory part saves the result.
+machine_state.cpp ProgramStorage.sections Rebuilt from ELF sections at load.
+machine_state.cpp ProgramStorage.abbrev Rebuilt from DWARF abbreviations at load.
+machine_state.cpp ProgramStorage.info Rebuilt from DWARF information at load.
+machine_state.cpp ProgramStorage.line Rebuilt from DWARF line data at load.
+machine_state.cpp ProgramStorage.locations Rebuilt from DWARF location lists at load.
+machine_state.cpp ProgramStorage.ops Rebuilt from DWARF expressions at load.
+machine_state.cpp ProgramStorage.symbols Rebuilt from the ELF symbol table at load.
+machine_state.cpp ProgramStorage.types Rebuilt from DWARF types at load.
+machine_state.cpp ProgramStorage.source Source address mappings built from the program.
+machine_state.cpp ProgramStorage.hash Host lookup table built by the loader.
+machine_state.cpp ProgramStorage.host_functions ASK refuses a host function library.
+machine_state.cpp ProgramStorage.table create_impl links the new program tables.
+
+machine_state.cpp MpuAddressMapType.map Static slots supplied by the target and populated by MMIO registration.
+machine_state.cpp MpuAddressMapType.dynamic_map Rebuilt from the memory map. The memory parts save the contents.
+machine_state.cpp MpuAddressMapType.dynamic_map_num The map sets the number of dynamic regions.
+machine_state.cpp MpuAddressMapType.malloc_state mpu_malloc_state visits the heap groups and units.
+machine_state.cpp MpuAddressMapType.log Bus access logging is disabled on ARM926.
+machine_state.cpp MpuAddressRegionType.type Set by the memory map.
+machine_state.cpp MpuAddressRegionType.is_malloc Set when the map creates a heap region.
+machine_state.cpp MpuAddressRegionType.permission Set to all cores when the region is created.
+machine_state.cpp MpuAddressRegionType.start Set by the memory map.
+machine_state.cpp MpuAddressRegionType.size Set by the memory map.
+machine_state.cpp MpuAddressRegionType.mask Set to the full address mask at creation.
+machine_state.cpp MpuAddressRegionType.data saved as backed for memory. The memory part holds bytes and MMIO binds its own data.
+machine_state.cpp MpuAddressRegionType.ops Installed by memory setup or MMIO registration.
+mpu_malloc.c MpuMallocState.group_num The map sets the number of heap groups.
+mpu_malloc.c MpuMallocState.groups group_alloc rebuilds the group array from the map.
+mpu_malloc.c MallocRegionGroupType.unit group_add_region builds the units in map order.
+mpu_malloc.c MallocRegionGroupType.unit_num The map sets the number of units in the group.
+mpu_malloc.c MallocRegionUnitType.region group_add_region links the unit to its region in map order.
+mpu_malloc.c MallocRegionUnitType.bitmap saved as bitmap for the unit's size class.

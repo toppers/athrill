@@ -135,6 +135,19 @@ const AthrillTimeModule *athrill_conductor()
 	return &conductor_module;
 }
 
+void resume_conductor(AthrillTimeConductor *conductor, AthrillSimTime boundary)
+{
+	for (auto &machine : conductor->machines) {
+		machine.now = boundary.ns;
+	}
+	conductor->allowed.store(boundary.ns + conductor->window, std::memory_order_relaxed);
+}
+
+bool conductor_running(const AthrillTimeConductor *conductor, size_t machine)
+{
+	return conductor->machines[machine].running;
+}
+
 AthrillTimeConductor *copy_conductor(const AthrillTimeConductor *original, AthrillSimTime boundary)
 {
 	auto *copy = new AthrillTimeConductor(static_cast<uint32_t>(original->machines.size()), original->window);

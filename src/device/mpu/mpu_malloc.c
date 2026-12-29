@@ -282,3 +282,17 @@ void  mpu_malloc_add_region(MpuAddressRegionType *region)
     group_add_region(group, region);
     return;
 }
+
+void mpu_malloc_state(MpuAddressMapType *map, const AthrillStateIo *io)
+{
+	MpuMallocState *state = &map->malloc_state;
+	for (uint32 i = 0; i < state->group_num; i++) {
+		MallocRegionGroupType *group = state->groups[i];
+		for (uint32 j = 0; j < group->unit_num; j++) {
+			MallocRegionUnitType *unit = &group->unit[j];
+			/* A second free can increment the count without changing the bitmap. */
+			ATHRILL_STATE_U32(io, unit, bitfreenum, UINT32_MAX);
+			io->bytes(io->context, "bitmap", unit->bitmap, malloc_data_info_table[j].bitmapsize);
+		}
+	}
+}

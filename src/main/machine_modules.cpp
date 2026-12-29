@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -25,6 +27,7 @@
 #include "device_bus_host.h"
 #include "physics_host.h"
 #include "test/test_copies.h"
+#include "snapshot/store.h"
 #ifndef _WIN32
 #include "console_server.h"
 #endif
@@ -47,6 +50,8 @@ struct Machine {
 	std::string path;			// of its module; empty: athrill3's own CPU
 	std::vector<const char *> args;		// for its module
 	const AthrillCpuModule *module = nullptr;
+	snapshot::Directory changes;
+	std::string directory;
 	AthrillCpuMachine *handle = nullptr;
 	int status = 0;
 	TestRun *test = nullptr;
@@ -82,8 +87,60 @@ struct SharedTime {
 	}
 };
 
+struct Snapshots {
+	struct Save {
+		uint64_t time;
+		std::string dir;
+	};
+	std::deque<Save> saves;
+	std::string restore;
+	std::map<std::string, uint64_t> seeds;
+	std::unique_ptr<snapshot::Store> source;
+	SharedTime *time = nullptr;
+	bool failed = false;
+	bool stopping = false;
+	std::mutex stop;
+
+	bool parse(const std::string &option, const std::string &value)
+	{
+		if (option == "--save") {
+			auto colon = value.find(':');
+			uint64_t ns;
+			if (colon == value.npos || colon + 1 == value.size() || !test_time(value.substr(0, colon), ns)) {
+				return false;
+			}
+			saves.push_back({ns, value.substr(colon + 1)});
+			return true;
+		}
+		if (option == "--restore") {
+			if (!restore.empty() || value.empty()) {
+				return false;
+			}
+			restore = value;
+			return true;
+		}
+		auto equals = value.find('=');
+		auto name = equals == value.npos ? "" : value.substr(0, equals);
+		auto number = value.substr(equals + 1);
+		uint64_t seed;
+		auto end = number.data() + number.size();
+		auto result = std::from_chars(number.data(), end, seed);
+		return equals != 0 && result.ec == std::errc() && result.ptr == end && seeds.emplace(name, seed).second;
+	}
+
+	bool finish()
+	{
+		for (const auto &save : saves) {
+			std::fprintf(stderr, "ERROR: --save %s: boundary not reached\n", save.dir.c_str());
+			failed = true;
+		}
+		return failed;
+	}
+};
+
 // What is shared by the machines.
 struct Shared {
+	std::unique_ptr<Snapshots> snapshots;
 	DeviceBusHost bus;
 	PhysicsHost physics;
 	TestRun *test = nullptr;
@@ -113,6 +170,7 @@ int usage()
 		"[--console-port <port>] "
 #endif
 		"[--device-bus <module> --bus-config <json>] [--physics <module> [--physics-cycle-usec <usec>]] "
+		"[--save <time>:<dir>] [--restore <dir>] [--noise-seed <number>] "
 		"--machine [--cpu <module>] [--bus <name>=<other> ...] <options> <load_file> "
 		"[--machine [--cpu <module>] <options> <load_file> ...]\n"
 		"  --cpu <module>  another CPU: a library that its target builds with ATHRILL_BUILD_CPU_MODULE=ON\n"
@@ -161,7 +219,9 @@ bool install_signals()
 bool has_module_options(int argc, const char *argv[])
 {
 	for (int i = 1; i < argc; i++) {
-		if (std::strcmp(argv[i], "--cpu") == 0 || std::strcmp(argv[i], "--max-delay-usec") == 0
+		if (std::strcmp(argv[i], "--save") == 0 || std::strcmp(argv[i], "--restore") == 0
+			|| std::strcmp(argv[i], "--noise-seed") == 0
+			|| std::strcmp(argv[i], "--cpu") == 0 || std::strcmp(argv[i], "--max-delay-usec") == 0
 			|| std::strcmp(argv[i], "--time") == 0 || std::strcmp(argv[i], "--device-bus") == 0
 			|| std::strcmp(argv[i], "--physics") == 0 || std::strcmp(argv[i], "--physics-cycle-usec") == 0
 			|| std::strcmp(argv[i], "--bus-config") == 0 || std::strcmp(argv[i], "--bus") == 0) {
@@ -223,6 +283,19 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, S
 				return false;
 			}
 			if (!parse_console_port(argc, argv, i, shared.console_port)) {
+				return false;
+			}
+			continue;
+		}
+		if (std::strcmp(argv[i], "--save") == 0 || std::strcmp(argv[i], "--restore") == 0
+			|| std::strcmp(argv[i], "--noise-seed") == 0) {
+			if (!shared.snapshots) {
+				shared.snapshots = std::make_unique<Snapshots>();
+			}
+			const char *option = argv[i];
+			if (!machines.empty() || i + 1 == argc || std::strncmp(argv[i + 1], "--", 2) == 0
+				|| !shared.snapshots->parse(option, argv[++i])) {
+				std::fprintf(stderr, "ERROR: invalid %s before the first --machine\n", option);
 				return false;
 			}
 			continue;
@@ -300,6 +373,28 @@ bool parse(int argc, const char *argv[], Machines &machines, SharedTime &time, S
 	if (shared.test != nullptr && machines.size() != shared.test->file.machines.size()) {
 		std::fputs("ERROR: give each option its value before the next machine\n", stderr);
 		return false;
+	}
+	if (shared.test != nullptr && !shared.snapshots && std::any_of(shared.test->file.steps.begin(),
+		shared.test->file.steps.end(), [](const TestStep &step) { return step.kind == TestStep::Kind::save; })) {
+		shared.snapshots = std::make_unique<Snapshots>();
+	}
+	if (shared.snapshots) {
+		auto &snap = *shared.snapshots;
+		snap.time = &time;
+		if (shared.test) {
+			shared.test->retain_output();
+		}
+		if (!time.path.empty() || time.max_delay_us == 0) {
+			std::fputs("ERROR: snapshots require the built-in conductor and a positive --max-delay-usec\n", stderr);
+			return false;
+		}
+		if (!snap.seeds.empty() && snap.restore.empty()) {
+			std::fputs("ERROR: --noise-seed requires --restore\n", stderr);
+			return false;
+		}
+		std::stable_sort(snap.saves.begin(), snap.saves.end(), [](const auto &a, const auto &b) {
+			return a.time < b.time;
+		});
 	}
 	if (shared.test != nullptr && time.max_delay_us == 0) {
 		std::fputs("ERROR: --test requires a positive --max-delay-usec\n", stderr);
@@ -384,30 +479,149 @@ TestRun::Send sender(Machines &machines)
 	};
 }
 
-// The buses first: a command that comes over one is then as old as any other.
-void work(void *context, AthrillSimTime boundary)
+void visit(Shared &shared, snapshot::Store &store, AthrillStateMode mode)
 {
-	auto *shared = static_cast<Shared *>(context);
+	store.phase(mode);
+	for (size_t i = 0; i < shared.machines->size(); i++) {
+		auto &machine = (*shared.machines)[i];
+		auto *parts = store.for_machine(i);
+		if (mode == ATHRILL_STATE_ASK) {
+			if (!conductor_running(shared.snapshots->time->conductor, i)) {
+				store.refuse("machine", "", "machine has ended");
+				continue;
+			}
+			if (shared.snapshots->stopping || interrupted.load(std::memory_order_relaxed)) {
+				store.refuse("machine", "", "stop requested");
+			}
+		}
+		machine.module->state(machine.handle, parts);
+	}
+	auto *parts = store.for_machine(snapshot::shared);
+	shared.bus.state(parts);
+	shared.physics.state(parts);
+	if (shared.test && (mode == ATHRILL_STATE_ASK || store.has_test())) {
+		shared.test->state(parts);
+	}
+	if (mode == ATHRILL_STATE_SAVE || mode == ATHRILL_STATE_CHECK || mode == ATHRILL_STATE_LOAD) {
+		store.complete();
+	}
+}
 
-	shared->bus.work(boundary);
-	shared->physics.work(boundary);
-	if (shared->test == nullptr) {
+std::vector<snapshot::Matches> must_match(Shared &shared)
+{
+	std::vector<snapshot::Matches> result;
+	std::string scope;
+	try {
+		for (const auto &machine : *shared.machines) {
+			scope = "machine " + std::to_string(result.size());
+			auto &table = result.emplace_back();
+			machine.module->identity(machine.handle, &table,
+				[](void *context, const char *name, const void *value, size_t size, int contents) {
+					auto &items = *static_cast<snapshot::Matches *>(context);
+					auto text = contents ? snapshot::hash(value, size)
+						: std::string(static_cast<const char *>(value), size);
+					snapshot::require(items.emplace(name, std::move(text)).second, "duplicate " + std::string(name));
+				});
+			table.try_emplace("arch", machine.module->arch);
+			table.try_emplace("core", machine.module->core_version);
+			table.try_emplace("target", machine.module->target_version);
+		}
+		auto &common = result.emplace_back();
+		common["system"] = snapshot::system_name();
+		auto file = [&](const char *name, const std::string &path) {
+			scope = std::string("machine shared: ") + name;
+			common[name] = snapshot::hash_file(path);
+		};
+		if (shared.bus.is_used()) {
+			file("bus", shared.bus.path);
+			file("bus config", shared.bus.config);
+		}
+		if (shared.physics.is_used()) {
+			file("physics", shared.physics.path);
+			common["physics cycle"] = std::to_string(shared.physics.cycle_us * 1000);
+		}
+	}
+	catch (const std::exception &e) {
+		throw std::runtime_error(scope + ": " + e.what());
+	}
+	return result;
+}
+
+bool save(Shared &shared, AthrillSimTime boundary, const std::string &dir)
+{
+	snapshot::Store store;
+	store.time = boundary.ns;
+	store.window = shared.snapshots->time->max_delay_us * 1000;
+	return store.save(dir, [&](AthrillStateMode mode) {
+		visit(shared, store, mode);
+		if (mode == ATHRILL_STATE_ASK && store.ok()) {
+			store.must_match = must_match(shared);
+		}
+	});
+}
+
+void save_boundary(Shared &shared, AthrillSimTime boundary)
+{
+	auto &snap = *shared.snapshots;
+	if (shared.test == nullptr && (snap.saves.empty() || snap.saves.front().time > boundary.ns)) {
 		return;
 	}
-	auto &machines = *shared->machines;
-	if (shared->test->boundary(boundary, sender(machines))) {
+	std::lock_guard<std::mutex> lock(snap.stop);
+	if (shared.test) {
+		for (const auto *step : shared.test->take_saves()) {
+			if (!save(shared, boundary, step->text)) {
+				shared.test->save_failed(*step);
+				break;
+			}
+		}
+	}
+	while (!snap.saves.empty() && snap.saves.front().time <= boundary.ns) {
+		if (!save(shared, boundary, snap.saves.front().dir)) {
+			snap.failed = true;
+		}
+		snap.saves.pop_front();
+	}
+}
+
+void test_boundary(Shared &shared, AthrillSimTime boundary)
+{
+	auto &machines = *shared.machines;
+	auto *test = shared.test;
+	if (test != nullptr) {
+		test->boundary(boundary, sender(machines));
+	}
+	if (shared.snapshots) {
+		save_boundary(shared, boundary);
+	}
+	if (test == nullptr) {
+		return;
+	}
+	if (test->finished()) {
+		if (shared.snapshots) {
+			std::lock_guard<std::mutex> lock(shared.snapshots->stop);
+			shared.snapshots->stopping = true;
+		}
 		for (auto &machine : machines) {
 			machine.module->request_stop(machine.handle);
 		}
 	}
-	else if (shared->test->at_point()) {
+	else if (test->at_point() && shared.point.load() == Shared::Point::running) {
 		// Keep the conductor locked until all the copies have ended.
 		auto running = Shared::Point::running;
-		shared->point.compare_exchange_strong(running, Shared::Point::waiting);
-		while (shared->point.load() == Shared::Point::waiting) {
+		shared.point.compare_exchange_strong(running, Shared::Point::waiting);
+		while (shared.point.load() == Shared::Point::waiting) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		}
 	}
+}
+
+// The buses first: a command that comes over one is then as old as any other.
+void work(void *context, AthrillSimTime boundary)
+{
+	auto &shared = *static_cast<Shared *>(context);
+	shared.bus.work(boundary);
+	shared.physics.work(boundary);
+	test_boundary(shared, boundary);
 }
 
 void output(void *context, AthrillSimTime time, uint8_t data)
@@ -432,10 +646,19 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 				machine.module->arch, machine.module->address_width, machine.module->core_version,
 				machine.module->target_version);
 		}
+		if (shared.snapshots && (!machine.module->snapshots || !machine.module->identity || !machine.module->state)) {
+			std::fprintf(stderr, "ERROR: machine %zu: %s has no snapshot support\n", i, machine.module->arch);
+			return 1;
+		}
 		machine.handle = machine.module->create(static_cast<int>(machine.args.size()), machine.args.data(),
 			static_cast<uint32_t>(i), &status);
 		if (machine.handle == nullptr) {
 			return status == 0 ? 1 : status;
+		}
+		if (shared.snapshots) {
+			machine.changes.temporary();
+			machine.directory = machine.changes.path.string();
+			machine.module->snapshots(machine.handle, machine.directory.c_str(), shared.snapshots->source != nullptr);
 		}
 		const auto mode = machine.module->console_mode(machine.handle);
 		if (shared.test != nullptr && (mode != ATHRILL_CONSOLE_DEFAULT || machine.module->set_console_output == nullptr)) {
@@ -478,6 +701,12 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 		}
 #endif
 	}
+	if (shared.snapshots && shared.snapshots->source) {
+		auto &snap = *shared.snapshots;
+		if (!snap.source->compare(must_match(shared))) {
+			return 1;
+		}
+	}
 	if (shared.copies != nullptr) {
 		for (const auto &machine : machines) {
 			const char *reason = machine.module->copy_refusal == nullptr ? "CPU does not support copying"
@@ -519,13 +748,42 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 			}
 		}
 	}
-	return interrupted.load(std::memory_order_relaxed) || (bus.ready() && shared.physics.ready()) ? 0 : 1;
+	if (interrupted.load(std::memory_order_relaxed)) {
+		return 1;
+	}
+	bool restoring = shared.snapshots && shared.snapshots->source;
+	if (!bus.ready() || !shared.physics.ready(restoring)) {
+		return 1;
+	}
+	if (restoring) {
+		auto &snap = *shared.snapshots;
+		auto &store = *snap.source;
+		for (auto mode : {ATHRILL_STATE_CHECK, ATHRILL_STATE_LOAD, ATHRILL_STATE_LOADED}) {
+			visit(shared, store, mode);
+			if (!store.ok()) {
+				return 1;
+			}
+		}
+		resume_conductor(snap.time->conductor, {store.time});
+		if (shared.test) {
+			shared.test->restore(store.time);
+		}
+	}
+	return 0;
 }
 
-void stop(Machines &machines, const SharedTime &time)
+void stop(Shared &shared, const SharedTime &time)
 {
-	for (auto &machine : machines) {
+	std::unique_lock<std::mutex> lock;
+	if (shared.snapshots) {
+		lock = std::unique_lock<std::mutex>(shared.snapshots->stop);
+		shared.snapshots->stopping = true;
+	}
+	for (auto &machine : *shared.machines) {
 		machine.module->request_stop(machine.handle);
+	}
+	if (lock.owns_lock()) {
+		lock.unlock();
 	}
 	if (time.conductor != nullptr) {
 		time.module->stop(time.conductor);
@@ -548,7 +806,11 @@ int run_copies(Shared &shared, SharedTime &time)
 		// The old conductor and the original threads belong to the parent.
 		time.conductor = copy_conductor(time.conductor, {test.time()});
 		shared.point.store(Shared::Point::released);
-		if (!test.select(selected, sender(machines)) && run(shared, time) == 2) {
+		bool done = test.select(selected, sender(machines));
+		if (shared.snapshots) {
+			save_boundary(shared, {test.time()});
+		}
+		if (!done && !test.finished() && run(shared, time) == 2) {
 			throw std::runtime_error("cannot restart the machine threads");
 		}
 		// As at the end of any run: the devices and the buses have their last messages.
@@ -587,7 +849,7 @@ int run(Shared &shared, SharedTime &time)
 		std::fprintf(stderr, "ERROR: machine group %zu: %s\n", threads.size(), error.what());
 		status = 1;
 		shared.point.store(Shared::Point::released);
-		stop(machines, time);
+		stop(shared, time);
 	}
 	while (finished.load(std::memory_order_relaxed) < threads.size()) {
 		if (shared.point.load() == Shared::Point::waiting) {
@@ -601,7 +863,7 @@ int run(Shared &shared, SharedTime &time)
 		}
 		if (interrupted.load(std::memory_order_relaxed)) {
 			shared.point.store(Shared::Point::released);
-			stop(machines, time);
+			stop(shared, time);
 			break;
 		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -633,7 +895,7 @@ int run(Shared &shared, SharedTime &time)
 }
 
 // Modules stay loaded to the end of the process: their exit handlers may still run.
-void *load_module_symbol(const std::string &path, const char *symbol)
+void *load_module_symbol(const std::string &path, const char *symbol, const char *optional, void **extra)
 {
 	char error[512] = "";
 	// Without a directory the system would look in its own places only.
@@ -642,6 +904,9 @@ void *load_module_symbol(const std::string &path, const char *symbol)
 	if (library == nullptr) {
 		std::fprintf(stderr, "ERROR: %s: %s\n", path.c_str(), error);
 		return nullptr;
+	}
+	if (optional != nullptr) {
+		*extra = athrill_shared_library_symbol(library, optional, nullptr, 0);
 	}
 	void *address = athrill_shared_library_symbol(library, symbol, error, sizeof(error));
 	if (address == nullptr) {
@@ -694,7 +959,7 @@ int run_machine_modules(int argc, const char *argv[], TestRun *test, TestCopies 
 			return 2;
 		}
 	}
-	copying.store(copies != nullptr, std::memory_order_relaxed);
+	copying.store(copies != nullptr || shared.snapshots != nullptr, std::memory_order_relaxed);
 	if (!install_signals()) {
 		std::fputs("ERROR: cannot install the signal handlers\n", stderr);
 		return error;
@@ -702,31 +967,78 @@ int run_machine_modules(int argc, const char *argv[], TestRun *test, TestCopies 
 #ifdef _WIN32
 	winsock_init();
 #endif
-	if (!load_modules(machines) || !load_time(time, machines.size(), shared.is_used() || test != nullptr)) {
+	if (shared.snapshots && !shared.snapshots->restore.empty()) {
+		auto &snap = *shared.snapshots;
+		snap.source = std::make_unique<snapshot::Store>();
+		if (!snap.source->open(snap.restore, snap.seeds)) {
+			return error;
+		}
+		if (snap.source->must_match.size() != machines.size() + 1) {
+			std::fprintf(stderr, "ERROR: snapshot: machine shared: wrong machine count: needs %zu, this is %zu\n",
+				snap.source->must_match.size() - 1, machines.size());
+			return error;
+		}
+		if (snap.source->window != time.max_delay_us * 1000) {
+			std::fprintf(stderr, "ERROR: snapshot: machine shared: --max-delay-usec: needs %llu ns, this is %llu ns\n",
+				static_cast<unsigned long long>(snap.source->window),
+				static_cast<unsigned long long>(time.max_delay_us * 1000));
+			return error;
+		}
+	}
+	bool needs_time = shared.is_used() || test != nullptr || shared.snapshots != nullptr;
+	if (!load_modules(machines) || !load_time(time, machines.size(), needs_time)) {
 		return error;
 	}
 	const uint64_t window_ns = (time.conductor != nullptr) ? time.max_delay_us * 1000U : 0U;
-	if (!shared.bus.load(machines.size(), window_ns) || !shared.physics.load(window_ns)) {
+	if (!shared.bus.load(machines.size(), window_ns, shared.snapshots != nullptr)
+		|| !shared.physics.load(window_ns, shared.snapshots != nullptr,
+			shared.snapshots != nullptr && shared.snapshots->source != nullptr)) {
 		return error;
 	}
-	if ((shared.is_used() || test != nullptr) && time.conductor != nullptr) {
+	if ((shared.is_used() || test != nullptr || (shared.snapshots && !shared.snapshots->saves.empty()))
+		&& time.conductor != nullptr) {
 		time.module->set_boundary(time.conductor, work, &shared);
 	}
 	for (size_t i = 0; time.conductor != nullptr && i < machines.size(); i++) {
 		clients.push_back({&time, static_cast<uint32_t>(i)});
 	}
-	int status = create(machines, clients, shared);
+	int status;
+	try {
+		status = create(machines, clients, shared);
+	}
+	catch (const std::exception &e) {
+		std::fprintf(stderr, "ERROR: snapshot: %s\n", e.what());
+		return error;
+	}
 	if (status != 0 || interrupted.load(std::memory_order_relaxed)) {
 		return test != nullptr ? 2 : status;
 	}
 #ifndef _WIN32
-	if (shared.console_port != 0) {
-		ConsoleServer server(std::move(shared.consoles));
-		if (!server.start(shared.console_port)) {
-			return error;
-		}
-		return run(shared, time);
+	ConsoleServer server(std::move(shared.consoles));
+	if (shared.console_port != 0 && !server.start(shared.console_port)) {
+		return error;
 	}
 #endif
-	return run(shared, time);
+	if (shared.snapshots && shared.snapshots->source) {
+		shared.point.store(Shared::Point::released);
+		test_boundary(shared, {shared.snapshots->source->time});
+		shared.point.store(Shared::Point::running);
+	}
+	else if (shared.snapshots && !shared.snapshots->saves.empty() && shared.snapshots->saves.front().time == 0) {
+		// Physics has already worked at zero. The first regular test boundary is one window later.
+		save_boundary(shared, {0});
+	}
+	if (test != nullptr && test->at_point()) {
+		status = run_copies(shared, time);
+	}
+	else if (test == nullptr || !test->finished()) {
+		status = run(shared, time);
+	}
+	else {
+		status = test->failure().empty() ? 0 : 1;
+	}
+	if (shared.snapshots && shared.snapshots->finish()) {
+		return 1;
+	}
+	return status;
 }

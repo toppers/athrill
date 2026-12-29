@@ -215,6 +215,13 @@ bool step(Line &line, const TestFile &file, std::string_view command, TestStep &
 		}
 		command = line.word();
 	}
+	if (command == "save") {
+		if (named) {
+			return line.fail("remove the machine name from save");
+		}
+		step.kind = Kind::save;
+		return line.text(step.text) && (step.text.find('\0') == step.text.npos || line.fail("zero byte in directory"));
+	}
 	if (command == "limit" || command == "pause") {
 		if (named) {
 			return line.fail("remove the machine name from limit or pause");
@@ -232,7 +239,7 @@ bool step(Line &line, const TestFile &file, std::string_view command, TestStep &
 		step.kind = Kind::never;
 	}
 	else {
-		return line.fail("expected limit, wait, send, pause or never");
+		return line.fail("expected limit, wait, send, pause, never or save");
 	}
 	if (!named && file.machines.size() > 1) {
 		return line.fail("prefix this step with a machine name and colon");
@@ -343,6 +350,12 @@ bool parse(Line &line, TestFile &file, size_t number)
 	}
 	return true;
 }
+}
+
+bool test_time(const std::string &text, uint64_t &duration)
+{
+	Line line{text, {}};
+	return line.time(duration) && line.rest.empty();
 }
 
 bool TestFile::read(std::istream &input, std::string &error)

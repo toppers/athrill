@@ -178,3 +178,30 @@ void ConsoleInputQueue::drain(ConsoleInputBuffer *buffer, uint64 clock)
 	ring_read.store(read, std::memory_order_release);
 	target_console_input_arrived();
 }
+
+void ConsoleInputQueue::state(ConsoleInputBuffer &buffer, const AthrillStateIo *io)
+{
+	const bool load = io->mode == ATHRILL_STATE_LOAD;
+	const uint32 count = ATHRILL_STATE_U32(io, &buffer, count, CONSOLE_INPUT_CAPACITY);
+	if (load) {
+		buffer.head = 0U;
+	}
+	for (uint32 i = 0; i < count; i++) {
+		const uint32 index = (buffer.head + i) % CONSOLE_INPUT_CAPACITY;
+		ATHRILL_STATE_U8(io, &buffer, bytes[index], UINT8_MAX);
+		ATHRILL_STATE_U64(io, &buffer, clocks[index]);
+	}
+
+	const uint32 read = ring_read.load(std::memory_order_relaxed);
+	uint32 queued = ring_write.load(std::memory_order_acquire) - read;
+	queued = io->value(io->context, "queued", ATHRILL_STATE_TYPE_U32, &queued, ring_capacity);
+	for (uint32 i = 0; i < queued; i++) {
+		const uint32 index = load ? i : (read + i) % ring_capacity;
+		io->value(io->context, "byte", ATHRILL_STATE_TYPE_U8, &input_ring[index], UINT8_MAX);
+	}
+	if (load) {
+		ring_read.store(0U, std::memory_order_relaxed);
+		ring_write.store(queued, std::memory_order_release);
+		input_pending.store(queued != 0U, std::memory_order_release);
+	}
+}

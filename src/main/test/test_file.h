@@ -13,7 +13,7 @@ struct TestMachine {
 };
 
 struct TestStep {
-	enum class Kind { limit, wait, send, pause, never };
+	enum class Kind { limit, wait, send, pause, never, save };
 	Kind kind;
 	size_t line;
 	size_t machine;
@@ -40,5 +40,6 @@ struct TestFile {
 
 // A UTF-8 character allowed in XML 1.0. Returns its byte count or zero.
 size_t test_character(const std::string &text, size_t offset, unsigned &value);
+bool test_time(const std::string &text, uint64_t &duration);
 
 #endif
