@@ -33,21 +33,16 @@ AthrillCpuMachine *create(int argc, const char *const argv[], uint32_t index, in
 	return machine.release();
 }
 
+#ifdef ATHRILL_TARGET_HAS_STATE
 void snapshots(AthrillCpuMachine *machine, const char *directory, int restoring)
 {
 	machine->directory = directory;
 	machine->restoring = restoring != 0;
 }
+#endif
 
 int load(AthrillCpuMachine *machine)
 {
-#ifndef ATHRILL_TARGET_HAS_STATE
-	if (machine->restoring) {
-		std::fprintf(stderr, "ERROR: machine group %zu: %s has no snapshot support\n",
-			machine->index, ATHRILL_TARGET_ARCH);
-		return 1;
-	}
-#endif
 	return machine->group.create(machine->index, machine->directory, machine->restoring);
 }
 
@@ -164,6 +159,7 @@ uint32_t console_input(AthrillCpuMachine *machine, const uint8_t *data, uint32_t
 	return clock.console_pending.enqueue_for_test(clock.console_input, data, size);
 }
 
+#ifdef ATHRILL_TARGET_HAS_STATE
 void state(AthrillCpuMachine *machine, const AthrillStateParts *parts)
 {
 	if (parts->mode == ATHRILL_STATE_ASK) {
@@ -178,6 +174,7 @@ void state(AthrillCpuMachine *machine, const AthrillStateParts *parts)
 	}
 	machine->group.machine->state(parts);
 }
+#endif
 
 const AthrillCpuModule module = {
 	ATHRILL_CPU_MODULE_MAGIC,
@@ -200,11 +197,17 @@ const AthrillCpuModule module = {
 	console_input_supported,
 	console_input,
 	[](const AthrillCpuMachine *machine) { return machine->group.machine->copy_refusal; },
+#ifdef ATHRILL_TARGET_HAS_STATE
 	snapshots,
 	state,
 	[](const AthrillCpuMachine *machine, void *context, IdentityItem item) {
 		machine->group.machine->identity(context, item);
 	},
+#else
+	nullptr,
+	nullptr,
+	nullptr,
+#endif
 };
 }
 

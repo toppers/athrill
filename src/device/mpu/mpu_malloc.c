@@ -286,25 +286,10 @@ void  mpu_malloc_add_region(MpuAddressRegionType *region)
 void mpu_malloc_state(MpuAddressMapType *map, const AthrillStateIo *io)
 {
 	MpuMallocState *state = &map->malloc_state;
-	uint32 groups = state->group_num;
-	if (io->value(io->context, "groups", ATHRILL_STATE_TYPE_U32, &groups, groups) != state->group_num) {
-		io->refuse(io->context, "wrong heap group count");
-		return;
-	}
-	for (uint32 i = 0; i < groups; i++) {
+	for (uint32 i = 0; i < state->group_num; i++) {
 		MallocRegionGroupType *group = state->groups[i];
-		uint32 units = group->unit_num;
-		if (io->value(io->context, "units", ATHRILL_STATE_TYPE_U32, &units, MallocSize_Num) != group->unit_num) {
-			io->refuse(io->context, "wrong heap unit count");
-			return;
-		}
-		for (uint32 j = 0; j < units; j++) {
+		for (uint32 j = 0; j < group->unit_num; j++) {
 			MallocRegionUnitType *unit = &group->unit[j];
-			uint32 index = (uint32)(unit->region - map->dynamic_map);
-			if (io->value(io->context, "region", ATHRILL_STATE_TYPE_U32, &index, map->dynamic_map_num - 1U)
-				!= (uint32)(unit->region - map->dynamic_map)) {
-				io->refuse(io->context, "wrong heap region");
-			}
 			/* A second free can increment the count without changing the bitmap. */
 			ATHRILL_STATE_U32(io, unit, bitfreenum, UINT32_MAX);
 			io->bytes(io->context, "bitmap", unit->bitmap, malloc_data_info_table[j].bitmapsize);

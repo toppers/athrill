@@ -71,63 +71,68 @@ computes are completed, and their unread results are saved.
 **Restore**
 
 1. `snapshot.json` is read, and the size and SHA-256 of every file are checked.
-2. Versions, programs, settings and options are compared with this start.
+2. The machine count and window must match before Athrill makes the machines.
 3. The machines are built and started as usual, but told that they are being restored. A part then does not open
    outputs, start physics steps or send. Each machine opens its configured disk image read-only and creates
    its own empty file for changes.
-4. *Check.* Every part reads its values and checks them. The host compares the size and SHA-256 of each
-   configured disk image with the manifest. Nothing is changed yet. All reasons are printed together.
-5. *Load.* Every part takes its values. No interrupt, callback, byte or write to a register happens.
-6. *Loaded.* All values are in. Every part makes what it derives from its own values and opens its outputs.
-7. The machines run.
+4. Athrill compares the two sets of `must_match` tables. It prints all differences together.
+5. *Check.* Each part reads its values and checks them. The host compares each disk image with the
+   size and SHA-256 in its device's part. Nothing is changed yet. All reasons are printed together.
+6. *Load.* Every part takes its values. No interrupt, callback, byte or write to a register happens.
+7. *Loaded.* All values are in. Every part makes what it derives from its own values and opens its outputs.
+8. The machines run.
 
 ## The directory
 
 ```text
 ready/
   snapshot.json
-  0/cpu.bin  0/clock.bin  0/runtime.bin  0/c0000000.mem  0/part-6.bin
-  bus.bin
+  0/cpu.bin  0/clock.bin  0/console.bin  0/memory-map.bin  0/c0000000.mem
+  0/runtime.bin  0/part-6.bin  0/part-7.bin
+  bus.bin  test.bin
 ```
 
-The file names are for people. Only `snapshot.json` says what a file is.
+The file name follows from the machine, kind, name and position of the part. Athrill checks it on restore.
+For `part-6.bin`, the 6 counts from zero across all machines and then the shared parts. Noise counts too.
 
 ```json
 {
   "format": 1,
   "time_ns": 12500000000,
   "window_ns": 1000000,
-  "programs": {
+  "must_match": {
     "system": "macos-arm64",
-    "core": "...",
-    "machines": [{"arch": "arm926", "core": "...", "target": "..."}],
-    "bus": null,
-    "physics": {"cycle_ns": 1000000, "sha256": "..."}
+    "bus": "...",
+    "bus config": "..."
   },
   "machines": [{
-    "inputs": [
-      {"what": "program", "sha256": "..."},
-      {"what": "memory map", "sha256": "..."},
-      {"what": "device tree", "sha256": "..."}
-    ],
-    "settings": {"DEBUG_FUNC_ENABLE_SKIP_CLOCK": "1"},
+    "must_match": {
+      "arch": "arm926",
+      "core": "...",
+      "target": "...",
+      "program": "...",
+      "memory map": "...",
+      "device tree": "...",
+      "setting DEBUG_FUNC_ENABLE_SKIP_CLOCK": "1"
+    },
     "parts": [
       {"kind": "cpu", "name": "", "type": "arm926", "version": 1, "file": "0/cpu.bin", "size": 11242, "sha256": "..."},
       {"kind": "clock", "name": "", "type": "athrill", "version": 1, "file": "0/clock.bin", "size": 41, "sha256": "..."},
-      {"kind": "memory", "name": "0xc0000000", "type": "blocks", "version": 1, "file": "0/c0000000.mem", "size": 81944, "sha256": "..."},
+      {"kind": "console", "name": "", "type": "athrill", "version": 1, "file": "0/console.bin", "size": 8, "sha256": "..."},
+      {"kind": "memory-map", "name": "", "type": "athrill", "version": 1, "file": "0/memory-map.bin", "size": 12, "sha256": "..."},
+      {"kind": "memory", "name": "0xc0000000", "type": "blocks", "version": 1, "file": "0/c0000000.mem", "size": 82088, "sha256": "..."},
       {"kind": "runtime", "name": "", "type": "athrill-device", "version": 1, "file": "0/runtime.bin", "size": 210, "sha256": "..."},
       {"kind": "device", "name": "/soc/serial@1d0c000", "type": "ti,am1808-uart", "version": 1, "file": "0/part-6.bin", "size": 97, "sha256": "..."},
-      {"kind": "device", "name": "/soc/mmc/sd-card", "type": "zephyr,sdmmc-disk", "version": 1, "file": "0/part-7.bin", "size": 105, "sha256": "..."},
-      {"kind": "disk", "name": "DEVICE_CONFIG_SDCARD_IMAGE", "type": "image", "version": 1, "size": 1048576, "sha256": "..."},
+      {"kind": "device", "name": "/soc/mmc/sd-card", "type": "zephyr,sdmmc-disk", "version": 1, "file": "0/part-7.bin", "size": 177, "sha256": "..."},
       {"kind": "noise", "name": "/body/gyro", "type": "...", "version": 1, "values": {"seed": 7, "drift": 0.0125}}
     ]
   }],
   "parts": [
-    {"kind": "bus", "name": "", "type": "athrill-device-bus", "version": 1, "file": "bus.bin", "size": 340, "sha256": "..."}
+    {"kind": "bus", "name": "", "type": "athrill-device-bus", "version": 1, "file": "bus.bin", "size": 340, "sha256": "..."},
+    {"kind": "test", "name": "", "type": "athrill", "version": 1, "file": "test.bin", "size": 32, "sha256": "..."}
   ],
-  "test": null,
   "outside": [
-    {"machine": 0, "kind": "tcp console", "need": "--console-port"}
+    {"kind": "network", "need": "a connection"}
   ]
 }
 ```
@@ -135,12 +140,17 @@ The file names are for people. Only `snapshot.json` says what a file is.
 | Member | Meaning |
 |---|---|
 | `time_ns`, `window_ns` | The conductor's: the boundary `C` and the length of a window |
-| `programs` | What has to be the same. For a library without a version, its SHA-256 |
-| `inputs` | The files that a machine loads, by content. Their paths are not written |
-| `settings` | The device configuration, without values that name a file, a port or an address of the host |
-| `parts` | Everything with a state. `kind`, `name` and the machine together are unique |
-| `test` | What the test's next step can still see: for each machine the console output after the last match and the unfinished line, and the present `limit` |
-| `outside` | What has to be there on restore. It has no state, password or key |
+| `must_match` | What has to be the same. Each value is text. Files are given by their SHA-256 |
+| `machines` | One entry per machine, in command line order. Each has its own `must_match` and `parts` |
+| `parts` | The state of one machine or, at the top level, the shared state. Kind and name together are unique there |
+| `outside` | What has to be there on restore. This is for people. An entry shared by all machines omits `machine` |
+
+Each machine gives its architecture, core and target versions, program, memory map and device tree.
+A device setting has the name `setting <key>`. Host paths, ports and addresses are left out.
+The shared table gives the system. With a bus it also gives `bus` and `bus config`.
+With physics it gives `physics` and `physics cycle` in ns. Only the entries in use are present.
+
+Strings copy bytes from 0x80 up as they are. A Unicode escape can only give a byte below 0x80.
 
 The snapshot has no date and no path, so two saves of the same state are the same, byte for byte.
 
@@ -152,24 +162,31 @@ A list is its count and then its elements. A noise part has named `values` in th
 read and change it. An integer above 2^53 is a string of its hexadecimal digits, and so is a floating-point
 number that is not finite.
 
+A test saves a shared part `test` of type `athrill`, version 1. It starts with the current `limit` in ns.
+For each machine it has the console output after the last match, the unfinished line and the number of
+bytes of that line already recorded. Each string has its length first, then its bytes. All numbers are u64.
+A run without `--test` skips this part. A test can also start from a snapshot without it.
+
 ### Memory and disks
 
 A memory `blocks` file has the size of the region and only those blocks of 4096 bytes that are not all zero:
 
 ```text
-"ATHBLK01"   u64 size    { u64 offset   u64 length   length bytes } ...   u64 size   u64 0
+u64 size    { u64 offset   block } ...
 ```
 
-Neighbouring blocks are one run. The last block may be shorter. So a file is small and stays so in an archive.
-A region or a unit of the heap without memory behind it is noted in the part `memory-map`, as that is not the same as
-zeros. The same part has the heap's bookkeeping and the regions found last: with overlapping regions they
-decide which one an access gets.
+The blocks are in increasing order. Each has 4096 bytes or the remaining bytes of the region.
+The file ends after the last block. On loading, Athrill clears the gaps and the end of the region.
 
-A disk entry gives the setting, size and SHA-256 of the whole image. It has no `file`. The card's part
-(`zephyr,sdmmc-disk`, version 1) has its usual values followed by the changes:
+The memory map gives the regions and the heap layout. The part `memory-map` says which regions have
+memory behind them. It also holds the heap bitmaps and free counts, and the last regions found for
+reads and writes. With overlapping regions these hints decide which one an access gets.
+
+The card's part (`zephyr,sdmmc-disk`, version 1) has its usual values followed by the image size,
+the 64 characters of its SHA-256 and the changes:
 
 ```text
-u64 count   { u64 unit   4096 bytes } ...
+u64 image size   64 characters   u64 count   { u64 unit   4096 bytes } ...
 ```
 
 The first write to a unit copies its 4096 bytes into the machine's sparse file at the same offset. From then
@@ -188,7 +205,7 @@ On restore a missing image or a mismatch names the setting and path. Two machine
 Memory can refer to another snapshot. Such a part has one more member:
 
 ```json
-{"kind": "memory", "name": "0x0", "type": "blocks", "version": 1, "file": "0/0.mem", "size": 5242920, "sha256": "...",
+{"kind": "memory", "name": "0x0", "type": "blocks", "version": 1, "file": "0/0.mem", "size": 52440, "sha256": "...",
  "base": {"snapshot": "../booted", "sha256": "..."}}
 ```
 
@@ -227,7 +244,7 @@ Restoring once and copying the process for each test, as `--test` does, needs no
 
 - Every device in the machine's device tree has a part. A model with nothing to save says so with version 0.
   A model that says nothing is an error.
-- On restore every part of the machine has to be in the snapshot, and every part of the snapshot has to be used.
+- On restore every part has to be present and used. Only the shared test part is optional.
 - Lines and links have two ends, and each end saves what it saw last. Neither is worked out from the other.
 
 ### Several cores
@@ -314,7 +331,7 @@ typedef struct {
 
 | Who | Interface | A version without it |
 |---|---|---|
-| CPU module | `AthrillCpuModule`, ABI 8, two more functions, below | is not loaded: host and module come from one core anyway |
+| CPU module | `AthrillCpuModule`, ABI 8, three functions below | is not loaded: host and module come from one core anyway |
 | CPU, in a target | `void target_state(const AthrillStateParts *parts)`, with `ATHRILL_TARGET_HAS_STATE` | builds, and is refused by name |
 | Devices of a machine | `athrill_device_state(runtime, parts)` | is refused |
 | Bus | another symbol of the module, `athrill_device_bus_state` | works, and is refused |
@@ -327,6 +344,10 @@ typedef struct {
 	/* At a boundary with the machine waiting, or after start and before run. */
 	void (*state)(AthrillCpuMachine *machine, const AthrillStateParts *parts);
 
+	/* After load. The host hashes the bytes if contents is nonzero. */
+	void (*identity)(const AthrillCpuMachine *machine, void *context,
+		void (*item)(void *context, const char *name, const void *value, size_t size, int contents));
+
 /* In AthrillStateIo, called from the part's fields in every mode */
 	void (*disk)(void *context, const char *setting, const char *path);
 
@@ -336,7 +357,7 @@ typedef void (*AthrillDeviceBusState)(AthrillDeviceBus *bus, const AthrillStateP
 ```
 
 `athrill3` alone knows the directory, JSON and SHA-256. A CPU module goes through its machine in a fixed order:
-`cpu`, `clock`, `console`, `memory-map`, `memory`, then the devices. After the machines come the bus and the physics.
+`cpu`, `clock`, `console`, `memory-map`, `memory`, then the devices. After the machines come the bus, the physics and the test.
 
 On a restore the host calls the physics module's `open` and `ready`, but not `work(0)`.
 

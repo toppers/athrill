@@ -1,6 +1,5 @@
 #include "athrill_machine.h"
 #include "athrill_machine_thread.h"
-#include "athrill_version.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -10,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#ifdef ATHRILL_TARGET_HAS_STATE
 namespace {
 // A star matches the variable part of a key.
 bool host_setting(std::string_view key)
@@ -72,15 +72,14 @@ void input(void *context, IdentityItem item, const char *kind, const char *path)
 	if (!file.read(data.data(), data.size())) {
 		throw std::runtime_error(std::string("cannot read ") + kind);
 	}
-	item(context, kind, "", data.data(), data.size());
+	item(context, kind, data.data(), data.size(), 1);
 }
 
-void text_item(void *context, IdentityItem item, const char *kind, const char *name, std::string_view value)
+void text_item(void *context, IdentityItem item, const char *name, std::string_view value)
 {
-	item(context, kind, name, value.data(), value.size());
+	item(context, name, value.data(), value.size(), 0);
 }
 
-#ifdef ATHRILL_TARGET_HAS_STATE
 MpuAddressRegionType &region(MpuAddressMapType &map, uint32 index)
 {
 	return index < map.dynamic_map_num ? map.dynamic_map[index] : map.map[index - map.dynamic_map_num];
@@ -93,27 +92,12 @@ void memory_state(MpuAddressMapType &map, const AthrillStateParts *parts)
 		return;
 	}
 	const uint32 count = map.dynamic_map_num + MPU_CONFIG_REGION_NUM;
-	uint32 saved_count = count;
-	if (io->value(io->context, "regions", ATHRILL_STATE_TYPE_U32, &saved_count, count) != count) {
-		io->refuse(io->context, "wrong memory region count");
-		parts->end(parts->context);
-		return;
-	}
 	std::vector<uint8> backed(count);
 	for (uint32 i = 0; i < count; i++) {
 		auto &r = region(map, i);
-		uint64 start = r.start;
-		uint64 size = r.size;
-		uint32 type = r.type;
-		const auto saved_start = io->value(io->context, "start", ATHRILL_STATE_TYPE_U64, &start, ATHRILL_ADDR_MAX);
-		const auto saved_size = io->value(io->context, "size", ATHRILL_STATE_TYPE_U64, &size, ATHRILL_ADDR_MAX);
-		const auto saved_type = io->value(io->context, "type", ATHRILL_STATE_TYPE_U32, &type, REGION_UNKNOWN);
-		if (saved_start != r.start || saved_size != r.size || saved_type != (uint32)r.type) {
-			io->refuse(io->context, "memory region differs");
-		}
 		int present = r.type != DEVICE && r.data != nullptr;
 		backed[i] = io->value(io->context, "backed", ATHRILL_STATE_TYPE_BOOL, &present, 1);
-		if (!r.is_malloc && backed[i] != (r.type != DEVICE && r.data != nullptr)) {
+		if (!r.is_malloc && backed[i] != present) {
 			io->refuse(io->context, "memory backing differs");
 		}
 		if (r.is_malloc && io->mode == ATHRILL_STATE_LOAD) {
@@ -141,7 +125,6 @@ void memory_state(MpuAddressMapType &map, const AthrillStateParts *parts)
 		}
 	}
 }
-#endif
 }
 
 void MachineConfig::identity(void *context, IdentityItem item) const
@@ -158,34 +141,32 @@ void MachineConfig::identity(void *context, IdentityItem item) const
 			}
 			continue;
 		}
+		const std::string name = std::string("setting ") + key;
 		if (value.type == TOKEN_TYPE_VALUE_DEC) {
-			text_item(context, item, "setting", key, std::to_string(value.body.dec.value));
+			text_item(context, item, name.c_str(), std::to_string(value.body.dec.value));
 		}
 		else if (value.type == TOKEN_TYPE_VALUE_HEX) {
 			char hex[32];
 			std::snprintf(hex, sizeof(hex), "0x%" ATHRILL_ADDR_HEX_FORMAT, value.body.hex.value);
-			text_item(context, item, "setting", key, hex);
+			text_item(context, item, name.c_str(), hex);
 		}
 		else if (value.type == TOKEN_TYPE_STRING) {
 			auto text = value.body.str;
 			parse_devcfg_environment(&text);
-			text_item(context, item, "setting", key, reinterpret_cast<const char *>(text.str));
+			text_item(context, item, name.c_str(), reinterpret_cast<const char *>(text.str));
 		}
 	}
 }
 
 void AthrillMachine::identity(void *context, IdentityItem item) const
 {
-	text_item(context, item, "core", "", ATHRILL_CORE_VERSION);
-	text_item(context, item, "target", "", ATHRILL_TARGET_VERSION);
-	text_item(context, item, "arch", "", ATHRILL_TARGET_ARCH);
-	item(context, "program", "", options->load_file.data, options->load_file.size);
+	item(context, "program", options->load_file.data, options->load_file.size, 1);
 	input(context, item, "memory map", options->memfilepath);
 	config.identity(context, item);
-	text_item(context, item, "setting", "cores", std::to_string(
+	text_item(context, item, "setting cores", std::to_string(
 		options->core_id_num ? options->core_id_num : CPU_CONFIG_CORE_NUM));
-	text_item(context, item, "setting", "frequency", std::to_string(cpu().cpu_freq));
-	text_item(context, item, "setting", "binary", options->is_binary_data ? "1" : "0");
+	text_item(context, item, "setting frequency", std::to_string(cpu().cpu_freq));
+	text_item(context, item, "setting binary", options->is_binary_data ? "1" : "0");
 }
 
 void AthrillMachine::state(const AthrillStateParts *parts)
@@ -239,7 +220,6 @@ void AthrillMachine::state(const AthrillStateParts *parts)
 			refuse("external device");
 		}
 	}
-#ifdef ATHRILL_TARGET_HAS_STATE
 	// At time 0 no instruction has run yet, and the reset PC would come only after the save.
 	if (parts->mode == ATHRILL_STATE_ASK && initialized && !clock.configured) {
 		configure_before_run();
@@ -258,7 +238,5 @@ void AthrillMachine::state(const AthrillStateParts *parts)
 	if (parts->mode == ATHRILL_STATE_LOADED) {
 		config.restoring = false;
 	}
-#else
-	parts->refuse(parts->context, "cpu", ATHRILL_TARGET_ARCH, "target has no snapshot support");
-#endif
 }
+#endif

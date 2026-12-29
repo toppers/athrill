@@ -20,7 +20,7 @@ void target_device_state(const AthrillStateParts *parts);
 
 #include <cstddef>
 
-using IdentityItem = void (*)(void *, const char *, const char *, const void *, std::size_t);
+using IdentityItem = void (*)(void *, const char *, const void *, std::size_t, int);
 #endif
 
 #endif

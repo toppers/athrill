@@ -70,25 +70,30 @@ int load(AthrillCpuMachine *m)
 		return 1;
 	}
 	if (!m->restoring) {
-		m->memory.resize(8193);
+		m->memory.resize(16385);
 		m->memory[0] = 1;
 		m->memory[4096] = 2;
-		m->memory[8192] = 3;
+		m->memory[12288] = 3;
+		m->memory[16384] = 4;
 	}
 	return 0;
 }
 
 void identity(const AthrillCpuMachine *m, void *context,
-	void (*item)(void *, const char *, const char *, const void *, size_t))
+	void (*item)(void *, const char *, const void *, size_t, int))
 {
-	item(context, "program", "", m->program.data(), m->program.size());
-	item(context, "setting", "speed", "1", 1);
+	item(context, "program", m->program.data(), m->program.size(), 1);
+	item(context, "setting speed", "1", 1, 0);
+	item(context, "setting label", "\xe6\xb0\xb4", 3, 0);
 }
 
 void state(AthrillCpuMachine *m, const AthrillStateParts *parts)
 {
 	if (!m->ready || (parts->mode == ATHRILL_STATE_LOAD && !m->checked)) {
 		std::abort();
+	}
+	if (parts->mode == ATHRILL_STATE_ASK) {
+		parts->outside(parts->context, "console", "terminal");
 	}
 	if (parts->mode == ATHRILL_STATE_ASK && m->index == 0 && std::getenv("REFUSE")) {
 		parts->refuse(parts->context, "cpu", "fake", "busy cpu");
@@ -113,9 +118,9 @@ void state(AthrillCpuMachine *m, const AthrillStateParts *parts)
 		parts->end(parts->context);
 	}
 	if (parts->mode == ATHRILL_STATE_LOAD) {
-		m->memory.resize(8193);
+		m->memory.resize(16385, 0xff);
 	}
-	parts->memory(parts->context, 0x1000, m->memory.empty() ? nullptr : m->memory.data(), 8193);
+	parts->memory(parts->context, 0x1000, m->memory.empty() ? nullptr : m->memory.data(), 16385);
 	if (!std::getenv("QUIET")) {
 		if (auto *io = parts->begin(parts->context, "noise", "gyro", "fake", 1)) {
 			ATHRILL_STATE_U64(io, m, seed);
@@ -194,6 +199,13 @@ const AthrillCpuModule module{
 
 extern "C" const AthrillCpuModule *athrill_cpu_module()
 {
+	if (std::getenv("NO_STATE")) {
+		static AthrillCpuModule unsupported = module;
+		unsupported.snapshots = nullptr;
+		unsupported.state = nullptr;
+		unsupported.identity = nullptr;
+		return &unsupported;
+	}
 	return &module;
 }
 

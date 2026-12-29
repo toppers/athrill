@@ -117,9 +117,10 @@ typedef struct {
 	 * CHECK, LOAD and LOADED: after start and before run, which then goes on from the restored clock.
 	 */
 	void (*state)(AthrillCpuMachine *machine, const AthrillStateParts *parts);
-	/* What has to be the same on a restore. Calls item for each. After load. value is valid during the call. */
+	/* After load. Each item is text, or file bytes if contents is nonzero.
+	 * The value is valid during the call. */
 	void (*identity)(const AthrillCpuMachine *machine, void *context,
-		void (*item)(void *context, const char *kind, const char *name, const void *value, size_t size));
+		void (*item)(void *context, const char *name, const void *value, size_t size, int contents));
 } AthrillCpuModule;
 
 typedef const AthrillCpuModule *(*AthrillCpuModuleFunction)(void);

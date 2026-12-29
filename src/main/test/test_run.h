@@ -3,6 +3,7 @@
 
 #include "test_file.h"
 #include "athrill_sim_time.h"
+#include "athrill_state.h"
 
 #include <deque>
 #include <functional>
@@ -13,16 +14,6 @@ struct TestEvent {
 	size_t machine;
 	Kind kind;
 	std::string text;
-};
-
-struct TestState {
-	struct Console {
-		std::string output;
-		std::string line;
-		size_t recorded;
-	};
-	uint64_t limit = 0;
-	std::vector<Console> consoles;
 };
 
 class TestRun {
@@ -38,8 +29,8 @@ public:
 	void ended(size_t machine, int status);
 	bool boundary(AthrillSimTime time, const Send &send);
 	void finish(bool interrupted);
-	TestState state() const;
-	void restore(uint64_t time, const TestState &state);
+	void state(const AthrillStateParts *parts);
+	void restore(uint64_t time);
 	std::vector<const TestStep *> take_saves();
 	void save_failed(const TestStep &step);
 	bool finished() const { return done; }

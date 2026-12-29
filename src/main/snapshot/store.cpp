@@ -100,7 +100,8 @@ std::string filename(const Part &part, size_t index)
 		return prefix + part.name.substr(2) + ".mem";
 	}
 	if (part.name.empty() && (part.kind == "cpu" || part.kind == "clock" || part.kind == "console"
-		|| part.kind == "runtime" || part.kind == "memory-map" || part.kind == "bus" || part.kind == "world")) {
+		|| part.kind == "runtime" || part.kind == "memory-map" || part.kind == "bus" || part.kind == "world"
+		|| part.kind == "test")) {
 		return prefix + part.kind + ".bin";
 	}
 	return prefix + "part-" + std::to_string(index) + ".bin";
@@ -156,7 +157,7 @@ void Store::phase(AthrillStateMode mode)
 {
 	api.mode = io.mode = mode;
 	for (auto &part : parts) {
-		part.used = part.kind == "disk" && mode == ATHRILL_STATE_LOAD;
+		part.used = false;
 	}
 }
 
@@ -166,10 +167,15 @@ const AthrillStateParts *Store::for_machine(size_t index)
 	return &api;
 }
 
+bool Store::has_test() const
+{
+	return std::any_of(parts.begin(), parts.end(), [](const Part &part) { return part.is_test(); });
+}
+
 void Store::complete()
 {
 	for (const auto &part : parts) {
-		if (!part.used) {
+		if (!part.used && !part.is_test()) {
 			error(part, "unused part");
 		}
 	}
@@ -184,7 +190,7 @@ void Store::begin(const char *kind, const char *name, const char *type, uint32_t
 		return part.machine == machine && part.kind == kind && part.name == name;
 	});
 	if (api.mode == ATHRILL_STATE_ASK) {
-		if (it != parts.end() || !*kind || !*type || !version || std::strcmp(kind, "disk") == 0) {
+		if (it != parts.end() || !*kind || !*type || !version) {
 			refuse(kind, name, "duplicate or invalid part");
 			return;
 		}
@@ -202,7 +208,8 @@ void Store::begin(const char *kind, const char *name, const char *type, uint32_t
 		return;
 	}
 	if (it->used || it->type != type || it->version != version) {
-		refuse(kind, name, it->used ? "duplicate part" : it->type != type ? "wrong type" : "wrong version");
+		refuse(kind, name, it->used ? "duplicate part" : "needs " + it->type + " version "
+			+ std::to_string(it->version) + ", this is " + type + " version " + std::to_string(version));
 		it->used = true;
 		return;
 	}
@@ -367,7 +374,9 @@ void Store::add_outside(const char *kind, const char *need)
 {
 	if (api.mode == ATHRILL_STATE_ASK) {
 		Json item(Json::object);
-		item.members["machine"] = machine == shared ? Json() : Json(machine);
+		if (machine != shared) {
+			item.members["machine"] = Json(machine);
+		}
 		item.members["kind"] = Json(kind);
 		item.members["need"] = Json(need);
 		outside.list.push_back(std::move(item));
@@ -396,59 +405,54 @@ std::string image_hash(const fs::path &path, uint64_t size)
 
 void Store::disk(const char *setting, const char *path)
 {
-	if (api.mode == ATHRILL_STATE_LOAD) {
+	if (bad_part) {
 		return;
 	}
 	if (machine == shared || !setting || !*setting || !path || !*path) {
-		refuse("disk", "", "invalid disk");
+		error(*current, "invalid disk");
 		return;
 	}
 	try {
-		auto it = std::find_if(parts.begin(), parts.end(), [&](const Part &part) {
-			return part.machine == machine && part.kind == "disk" && part.name == setting;
-		});
 		if (api.mode == ATHRILL_STATE_ASK) {
-			require(it == parts.end(), "duplicate disk");
 			require(fs::is_regular_file(path) && std::ifstream(path, std::ios::binary).is_open(), "cannot read image");
-			Part part{};
-			part.machine = machine;
-			part.kind = "disk";
-			part.name = setting;
-			part.type = "image";
-			part.version = 1;
-			parts.push_back(std::move(part));
 			return;
 		}
-		require(it != parts.end(), "missing disk part");
-		require(!it->used, "duplicate disk");
-		it->used = true;
-		require(fs::is_regular_file(path), "cannot read image");
-		auto size = fs::file_size(path);
-		if (api.mode == ATHRILL_STATE_CHECK) {
-			require(size == it->size, "wrong image size");
-			require(image_hash(path, size) == it->digest, "wrong image SHA-256");
+		if (api.mode == ATHRILL_STATE_SAVE) {
+			auto size = fs::file_size(path);
+			auto digest = image_hash(path, size);
+			put(output, size);
+			write(output, digest.data(), digest.size());
+			return;
 		}
-		else {
-			it->size = size;
-			it->digest = image_hash(path, size);
+		auto saved_size = get(input);
+		char saved_hash[64];
+		read(input, saved_hash, sizeof(saved_hash));
+		if (api.mode == ATHRILL_STATE_CHECK) {
+			require(fs::is_regular_file(path), "cannot read image");
+			auto size = fs::file_size(path);
+			require(size == saved_size, "wrong image size: needs " + std::to_string(saved_size)
+				+ ", this is " + std::to_string(size));
+			require(image_hash(path, size) == std::string_view(saved_hash, sizeof(saved_hash)), "wrong image SHA-256");
 		}
 	}
 	catch (const std::exception &e) {
-		refuse("disk", setting, std::string(path) + ": " + e.what());
+		error(*current, std::string("disk ") + setting + ": " + path + ": " + e.what());
+		bad_part = true;
 	}
 }
 
 void Store::verify_files()
 {
-	std::set<std::string> files;
-	for (const auto &part : parts) {
-		if (part.kind == "noise" || part.kind == "disk") {
+	for (size_t i = 0; i < parts.size(); i++) {
+		const auto &part = parts[i];
+		if (part.kind == "noise") {
 			continue;
 		}
 		try {
-			require(part.file != "snapshot.json" && files.insert(part.file).second, "duplicate file");
-			check_path(root, part.file);
-			require(fs::file_size(root / part.file) == part.size, "wrong file size");
+			require(part.file == filename(part, i), "invalid file name");
+			auto size = fs::file_size(root / part.file);
+			require(size == part.size, "wrong file size: needs " + std::to_string(part.size)
+				+ ", this is " + std::to_string(size));
 			require(hash_file(root / part.file) == part.digest, "wrong SHA-256");
 		}
 		catch (const std::exception &e) {
@@ -461,7 +465,6 @@ bool Store::open(const std::string &dir, const std::map<std::string, uint64_t> &
 {
 	try {
 		root = dir;
-		check_path(root, "snapshot.json");
 		std::ifstream in(root / "snapshot.json", std::ios::binary);
 		require(in.is_open(), "cannot open snapshot.json");
 		std::string text;
@@ -514,7 +517,7 @@ bool Store::save(const std::string &dir, const std::function<void(AthrillStateMo
 			"directory exists");
 		partial.create(target.string() + ".partial");
 		root = partial.path;
-		for (size_t i = 0; i < programs.machines.size(); i++) {
+		for (size_t i = 0; i + 1 < must_match.size(); i++) {
 			fs::create_directory(root / std::to_string(i));
 		}
 		visit(ATHRILL_STATE_SAVE);

@@ -494,34 +494,55 @@ void visit(Shared &shared, snapshot::Store &store, AthrillStateMode mode)
 				store.refuse("machine", "", "stop requested");
 			}
 		}
-		if (!machine.module->state || !machine.module->identity || !machine.module->snapshots) {
-			store.refuse("cpu", machine.module->arch, "no snapshot support");
-		}
-		else {
-			machine.module->state(machine.handle, parts);
-		}
+		machine.module->state(machine.handle, parts);
 	}
 	auto *parts = store.for_machine(snapshot::shared);
 	shared.bus.state(parts);
 	shared.physics.state(parts);
+	if (shared.test && (mode == ATHRILL_STATE_ASK || store.has_test())) {
+		shared.test->state(parts);
+	}
 	if (mode == ATHRILL_STATE_SAVE || mode == ATHRILL_STATE_CHECK || mode == ATHRILL_STATE_LOAD) {
 		store.complete();
 	}
 }
 
-snapshot::Programs programs(Shared &shared)
+std::vector<snapshot::Matches> must_match(Shared &shared)
 {
-	snapshot::Programs result;
-	for (const auto &machine : *shared.machines) {
-		result.machines.push_back(snapshot::identity(*machine.module, machine.handle));
+	std::vector<snapshot::Matches> result;
+	std::string scope;
+	try {
+		for (const auto &machine : *shared.machines) {
+			scope = "machine " + std::to_string(result.size());
+			auto &table = result.emplace_back();
+			machine.module->identity(machine.handle, &table,
+				[](void *context, const char *name, const void *value, size_t size, int contents) {
+					auto &items = *static_cast<snapshot::Matches *>(context);
+					auto text = contents ? snapshot::hash(value, size)
+						: std::string(static_cast<const char *>(value), size);
+					snapshot::require(items.emplace(name, std::move(text)).second, "duplicate " + std::string(name));
+				});
+			table.try_emplace("arch", machine.module->arch);
+			table.try_emplace("core", machine.module->core_version);
+			table.try_emplace("target", machine.module->target_version);
+		}
+		auto &common = result.emplace_back();
+		common["system"] = snapshot::system_name();
+		auto file = [&](const char *name, const std::string &path) {
+			scope = std::string("machine shared: ") + name;
+			common[name] = snapshot::hash_file(path);
+		};
+		if (shared.bus.is_used()) {
+			file("bus", shared.bus.path);
+			file("bus config", shared.bus.config);
+		}
+		if (shared.physics.is_used()) {
+			file("physics", shared.physics.path);
+			common["physics cycle"] = std::to_string(shared.physics.cycle_us * 1000);
+		}
 	}
-	if (shared.bus.is_used()) {
-		result.bus = snapshot::hash_file(shared.bus.path);
-		result.config = snapshot::hash_file(shared.bus.config);
-	}
-	if (shared.physics.is_used()) {
-		result.physics = snapshot::hash_file(shared.physics.path);
-		result.cycle = shared.physics.cycle_us * 1000;
+	catch (const std::exception &e) {
+		throw std::runtime_error(scope + ": " + e.what());
 	}
 	return result;
 }
@@ -534,10 +555,7 @@ bool save(Shared &shared, AthrillSimTime boundary, const std::string &dir)
 	return store.save(dir, [&](AthrillStateMode mode) {
 		visit(shared, store, mode);
 		if (mode == ATHRILL_STATE_ASK && store.ok()) {
-			store.programs = programs(shared);
-			if (shared.test) {
-				store.test = shared.test->state();
-			}
+			store.must_match = must_match(shared);
 		}
 	});
 }
@@ -628,16 +646,16 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 				machine.module->arch, machine.module->address_width, machine.module->core_version,
 				machine.module->target_version);
 		}
+		if (shared.snapshots && (!machine.module->snapshots || !machine.module->identity || !machine.module->state)) {
+			std::fprintf(stderr, "ERROR: machine %zu: %s has no snapshot support\n", i, machine.module->arch);
+			return 1;
+		}
 		machine.handle = machine.module->create(static_cast<int>(machine.args.size()), machine.args.data(),
 			static_cast<uint32_t>(i), &status);
 		if (machine.handle == nullptr) {
 			return status == 0 ? 1 : status;
 		}
 		if (shared.snapshots) {
-			if (!machine.module->snapshots || !machine.module->identity || !machine.module->state) {
-				std::fprintf(stderr, "ERROR: machine %zu: %s has no snapshot support\n", i, machine.module->arch);
-				return 1;
-			}
 			machine.changes.temporary();
 			machine.directory = machine.changes.path.string();
 			machine.module->snapshots(machine.handle, machine.directory.c_str(), shared.snapshots->source != nullptr);
@@ -685,7 +703,7 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 	}
 	if (shared.snapshots && shared.snapshots->source) {
 		auto &snap = *shared.snapshots;
-		if (!snap.source->compare(programs(shared))) {
+		if (!snap.source->compare(must_match(shared))) {
 			return 1;
 		}
 	}
@@ -748,7 +766,7 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 		}
 		resume_conductor(snap.time->conductor, {store.time});
 		if (shared.test) {
-			shared.test->restore(store.time, store.test);
+			shared.test->restore(store.time);
 		}
 	}
 	return 0;
@@ -955,13 +973,15 @@ int run_machine_modules(int argc, const char *argv[], TestRun *test, TestCopies 
 		if (!snap.source->open(snap.restore, snap.seeds)) {
 			return error;
 		}
-		if (snap.source->programs.machines.size() != machines.size()) {
-			std::fputs("ERROR: snapshot: wrong machine count\n", stderr);
+		if (snap.source->must_match.size() != machines.size() + 1) {
+			std::fprintf(stderr, "ERROR: snapshot: machine shared: wrong machine count: needs %zu, this is %zu\n",
+				snap.source->must_match.size() - 1, machines.size());
 			return error;
 		}
 		if (snap.source->window != time.max_delay_us * 1000) {
-			std::fprintf(stderr, "ERROR: snapshot: needs --max-delay-usec %llu\n",
-				static_cast<unsigned long long>(snap.source->window / 1000));
+			std::fprintf(stderr, "ERROR: snapshot: machine shared: --max-delay-usec: needs %llu ns, this is %llu ns\n",
+				static_cast<unsigned long long>(snap.source->window),
+				static_cast<unsigned long long>(time.max_delay_us * 1000));
 			return error;
 		}
 	}

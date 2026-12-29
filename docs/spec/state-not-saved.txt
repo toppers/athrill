@@ -109,20 +109,20 @@ machine_state.cpp ProgramStorage.table create_impl links the new program tables.
 
 machine_state.cpp MpuAddressMapType.map Static slots supplied by the target and populated by MMIO registration.
 machine_state.cpp MpuAddressMapType.dynamic_map Rebuilt from the memory map. The memory parts save the contents.
-machine_state.cpp MpuAddressMapType.dynamic_map_num saved as regions including the fixed number of static slots.
+machine_state.cpp MpuAddressMapType.dynamic_map_num The map sets the number of dynamic regions.
 machine_state.cpp MpuAddressMapType.malloc_state mpu_malloc_state visits the heap groups and units.
 machine_state.cpp MpuAddressMapType.log Bus access logging is disabled on ARM926.
-machine_state.cpp MpuAddressRegionType.type saved as type and compared with the new map.
+machine_state.cpp MpuAddressRegionType.type Set by the memory map.
 machine_state.cpp MpuAddressRegionType.is_malloc Set when the map creates a heap region.
 machine_state.cpp MpuAddressRegionType.permission Set to all cores when the region is created.
-machine_state.cpp MpuAddressRegionType.start saved as start and compared with the new map.
-machine_state.cpp MpuAddressRegionType.size saved as size and compared with the new map.
+machine_state.cpp MpuAddressRegionType.start Set by the memory map.
+machine_state.cpp MpuAddressRegionType.size Set by the memory map.
 machine_state.cpp MpuAddressRegionType.mask Set to the full address mask at creation.
 machine_state.cpp MpuAddressRegionType.data saved as backed for memory. The memory part holds bytes and MMIO binds its own data.
 machine_state.cpp MpuAddressRegionType.ops Installed by memory setup or MMIO registration.
-mpu_malloc.c MpuMallocState.group_num saved as groups and compared with the new heap.
+mpu_malloc.c MpuMallocState.group_num The map sets the number of heap groups.
 mpu_malloc.c MpuMallocState.groups group_alloc rebuilds the group array from the map.
 mpu_malloc.c MallocRegionGroupType.unit group_add_region builds the units in map order.
-mpu_malloc.c MallocRegionGroupType.unit_num saved as units and compared with the new group.
-mpu_malloc.c MallocRegionUnitType.region saved as region by index in the dynamic map.
+mpu_malloc.c MallocRegionGroupType.unit_num The map sets the number of units in the group.
+mpu_malloc.c MallocRegionUnitType.region group_add_region links the unit to its region in map order.
 mpu_malloc.c MallocRegionUnitType.bitmap saved as bitmap for the unit's size class.

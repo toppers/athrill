@@ -2,30 +2,16 @@
 #pragma once
 
 #include "athrill_cpu_module.h"
-#include "test/test_run.h"
 #include "files.h"
 
-#include <set>
 #include <deque>
+#include <functional>
+#include <set>
 
 namespace snapshot {
 constexpr size_t shared = SIZE_MAX;
 
-struct Identity {
-	std::string arch;
-	std::string target;
-	std::string core;
-	std::map<std::string, std::string> inputs;
-	std::map<std::string, std::string> settings;
-};
-
-struct Programs {
-	std::vector<Identity> machines;
-	std::string bus;
-	std::string physics;
-	std::string config;
-	uint64_t cycle = 0;
-};
+using Matches = std::map<std::string, std::string>;
 
 struct Part {
 	size_t machine;
@@ -38,6 +24,8 @@ struct Part {
 	std::string digest;
 	Json values{Json::object};
 	bool used = false;
+
+	bool is_test() const { return machine == shared && kind == "test" && name.empty(); }
 };
 
 class Store {
@@ -71,8 +59,7 @@ class Store {
 public:
 	uint64_t time = 0;
 	uint64_t window = 0;
-	Programs programs;
-	TestState test;
+	std::vector<Matches> must_match;
 
 	Store();
 	Store(const Store &) = delete;
@@ -81,11 +68,12 @@ public:
 	void refuse(const std::string &kind, const std::string &name, const std::string &reason);
 	void phase(AthrillStateMode mode);
 	const AthrillStateParts *for_machine(size_t index);
+	bool has_test() const;
 	void complete();
 	bool save(const std::string &dir, const std::function<void(AthrillStateMode)> &visit);
 	bool open(const std::string &dir, const std::map<std::string, uint64_t> &seeds);
-	bool compare(const Programs &actual);
+	bool compare(const std::vector<Matches> &actual);
 };
 
-Identity identity(const AthrillCpuModule &module, const AthrillCpuMachine *handle);
+const char *system_name();
 }

@@ -37,28 +37,8 @@ inline std::string hex(uint64_t n)
 	return {buffer, std::to_chars(buffer, buffer + sizeof(buffer), n, 16).ptr};
 }
 
-inline void utf8(std::string_view text)
-{
-	for (size_t i = 0; i < text.size();) {
-		unsigned char c = text[i++];
-		if (c < 128) {
-			continue;
-		}
-		require(c >= 0xc2 && c <= 0xf4, "invalid UTF-8");
-		unsigned length = c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
-		unsigned value = c & (0x7f >> length);
-		for (unsigned j = 1; j < length; j++) {
-			require(i < text.size() && (text[i] & 0xc0) == 0x80, "invalid UTF-8");
-			value = (value << 6) | (text[i++] & 63);
-		}
-		require((length != 3 || value >= 0x800) && (length != 4 || value >= 0x10000)
-			&& (value < 0xd800 || value > 0xdfff) && value <= 0x10ffff, "invalid UTF-8");
-	}
-}
-
 inline void quote(std::string &out, const std::string &text)
 {
-	utf8(text);
 	out += '"';
 	for (unsigned char c : text) {
 		if (c < 32) {
@@ -79,8 +59,8 @@ inline void quote(std::string &out, const std::string &text)
 }
 
 struct Json {
-	enum Kind { null, number, string, array, object };
-	Kind kind = null;
+	enum Kind { number, string, array, object };
+	Kind kind = object;
 	std::string text;
 	std::vector<Json> list;
 	std::map<std::string, Json> members;
@@ -128,8 +108,8 @@ struct Json {
 		if (kind == string) {
 			quote(out, text);
 		}
-		else if (kind == number || kind == null) {
-			out += kind == null ? "null" : text;
+		else if (kind == number) {
+			out += text;
 		}
 		else if (kind == array) {
 			out += '[';
@@ -175,14 +155,6 @@ class Reader {
 		while (eat(' ') || eat('\n') || eat('\r') || eat('\t')) {}
 	}
 
-	unsigned code()
-	{
-		require(input.size() >= 4, "short Unicode escape");
-		unsigned n = static_cast<unsigned>(integer(input.substr(0, 4), 16));
-		input.remove_prefix(4);
-		return n;
-	}
-
 	void escape(std::string &out)
 	{
 		const char *codes = "\"\\/bfnrt";
@@ -193,22 +165,11 @@ class Reader {
 			return;
 		}
 		require(eat('u'), "invalid escape");
-		unsigned n = code();
-		if (n >= 0xd800 && n <= 0xdbff) {
-			require(eat('\\') && eat('u'), "missing low surrogate");
-			unsigned low = code();
-			require(low >= 0xdc00 && low <= 0xdfff, "invalid low surrogate");
-			n = 0x10000 + ((n - 0xd800) << 10) + low - 0xdc00;
-		}
-		if (n < 128) {
-			out += static_cast<char>(n);
-			return;
-		}
-		int shift = n < 0x800 ? 6 : n < 0x10000 ? 12 : 18;
-		out += static_cast<char>((shift == 6 ? 0xc0 : shift == 12 ? 0xe0 : 0xf0) | (n >> shift));
-		for (shift -= 6; shift >= 0; shift -= 6) {
-			out += static_cast<char>(0x80 | ((n >> shift) & 63));
-		}
+		require(input.size() >= 4, "short Unicode escape");
+		auto n = integer(input.substr(0, 4), 16);
+		input.remove_prefix(4);
+		require(n < 0x80, "unsupported Unicode escape");
+		out += static_cast<char>(n);
 	}
 
 	std::string string()
@@ -225,7 +186,6 @@ class Reader {
 				input.remove_prefix(1);
 			}
 		}
-		utf8(out);
 		return out;
 	}
 
@@ -271,10 +231,6 @@ class Reader {
 		}
 		if (peek() == '"') {
 			return Json(string());
-		}
-		if (input.substr(0, 4) == "null") {
-			input.remove_prefix(4);
-			return {};
 		}
 		auto start = input;
 		eat('-');

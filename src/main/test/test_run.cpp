@@ -307,29 +307,39 @@ void TestRun::finish(bool interrupted)
 	close();
 }
 
-TestState TestRun::state() const
+void TestRun::state(const AthrillStateParts *parts)
 {
-	TestState result;
-	result.limit = limit;
-	for (const auto &console : consoles) {
-		result.consoles.push_back({console.output.substr(console.cursor), console.line, console.recorded});
+	auto *io = parts->begin(parts->context, "test", "", "athrill", 1);
+	if (!io) {
+		return;
 	}
-	return result;
+	ATHRILL_STATE_U64(io, this, limit);
+	auto text = [io](const char *name, std::string &bytes, size_t start) {
+		uint64_t size = bytes.size() - start;
+		size = io->value(io->context, name, ATHRILL_STATE_TYPE_U64, &size, bytes.max_size());
+		if (io->mode == ATHRILL_STATE_LOAD) {
+			bytes.resize(static_cast<size_t>(size));
+		}
+		io->bytes(io->context, name, io->mode == ATHRILL_STATE_CHECK ? nullptr : bytes.data() + start, size);
+		return size;
+	};
+	for (auto &console : consoles) {
+		text("output", console.output, console.cursor);
+		auto size = text("line", console.line, 0);
+		uint64_t recorded = console.recorded;
+		io->value(io->context, "recorded", ATHRILL_STATE_TYPE_U64, &recorded, size);
+		if (io->mode == ATHRILL_STATE_LOAD) {
+			console.recorded = static_cast<size_t>(recorded);
+		}
+	}
+	parts->end(parts->context);
 }
 
-void TestRun::restore(uint64_t time, const TestState &state)
+void TestRun::restore(uint64_t time)
 {
 	now = time;
-	if (!state.consoles.empty()) {
-		limit = state.limit;
-		for (size_t i = 0; i < consoles.size(); i++) {
-			auto &console = consoles[i];
-			const auto &saved = state.consoles[i];
-			console.output = saved.output;
-			console.line = saved.line;
-			console.recorded = saved.recorded;
-			console.last = time;
-		}
+	for (auto &console : consoles) {
+		console.last = time;
 	}
 }
 
