@@ -150,6 +150,27 @@ A region or a unit of the heap without memory behind it is noted in the part `me
 zeros. The same part has the heap's bookkeeping and the regions found last: with overlapping regions they
 decide which one an access gets.
 
+### Only the difference to an earlier snapshot
+
+*Not in the first version, which refuses a part with `base`.*
+
+Memory and disks can refer to another snapshot. Such a part has one more member:
+
+```json
+{"kind": "memory", "name": "0x0", "type": "blocks", "version": 1, "file": "0/0.mem", "size": 5242920, "sha256": "...",
+ "base": {"snapshot": "../booted", "sha256": "..."}}
+```
+
+`snapshot` is relative to this snapshot's directory, and `sha256` is that of the base's `snapshot.json`, which in turn has
+those of its files. The part of the same machine, kind and name is meant. The file then has every block that
+differs from the base, also one that is now zero. A block that is not in the file is the base's.
+
+- Differences are found by comparing with the base while saving. Writes are not counted during the run.
+- The base has no `base` itself. All other parts are always complete.
+- A base that is missing, was changed, or has no such part or another size is refused by name.
+- `--save-base <directory>` before `--save` asks for it. `athrill3 --join-snapshot <directory> <new directory>` makes a
+  snapshot without a base, to give away.
+
 ## What makes a snapshot complete
 
 - Every device in the machine's device tree has a part. A model with nothing to save says so with version 0.
@@ -177,7 +198,8 @@ On restore, also:
 
 - another format, version of a part, system, core, target or library
 - other machines, inputs, settings, `--max-delay-usec` or `--physics-cycle-usec`
-- a missing or additional part, a wrong size or SHA-256, a value out of its range
+- a missing or additional part, a member that this version does not know, a wrong size or SHA-256, a value out of its
+  range
 
 Network, consoles over TCP or the terminal, screens over VNC and sound do not stop a save. One line tells that they
 are outside. After a restore they begin as new connections: to the program it looks as if the cable had been
@@ -318,5 +340,5 @@ A tool compares the members of each state's structs with its function and fails 
 
 ## Not covered
 
-Snapshots for other versions or systems, simulators in processes of their own, connections of the host, only the
-difference to an earlier snapshot, saving on a key press.
+Snapshots for other versions or systems, simulators in processes of their own, connections of the host, a difference to a
+difference, saving on a key press.
