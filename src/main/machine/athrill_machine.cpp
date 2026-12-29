@@ -124,6 +124,11 @@ void *athrill_current_thread_machine(void)
 	return &AthrillMachine::current();
 }
 
+const char *athrill_machine_changes_directory(void)
+{
+	return AthrillMachine::current().config.changes_directory;
+}
+
 std_bool athrill_machine_restoring(void)
 {
 	return AthrillMachine::current().config.restoring;
@@ -355,18 +360,18 @@ void AthrillMachine::Release::operator()(AthrillMachine *machine) const
 }
 
 AthrillMachine::Handle AthrillMachine::create(const CmdOptionType &options, MachineError &error,
-	const AthrillStateDisks *disks)
+	const char *directory, bool restoring)
 {
-	return create_impl(options, error, false, disks);
+	return create_impl(options, error, false, directory, restoring);
 }
 
 AthrillMachine::Handle AthrillMachine::create_process(const CmdOptionType &options, MachineError &error)
 {
-	return create_impl(options, error, true, nullptr);
+	return create_impl(options, error, true, nullptr, false);
 }
 
 AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options, MachineError &error, bool process,
-	const AthrillStateDisks *disks)
+	const char *directory, bool restoring)
 {
 #ifdef ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE
 	// Loading also writes the process's formatted startup log.
@@ -432,8 +437,8 @@ AthrillMachine::Handle AthrillMachine::create_impl(const CmdOptionType &options,
 	program.table.host_functions = &program.host_functions;
 	machine->clock.set_end_clock(ULLONG_MAX);
 	machine->options = &options;
-	machine->config.disks = disks;
-	machine->config.restoring = disks != nullptr;
+	machine->config.changes_directory = directory;
+	machine->config.restoring = restoring;
 	AthrillAddrType entry_addr = 0U;
 	if (options.fifocfgpath != nullptr) {
 		if (cpuemu_set_comm_fifocfg(options.fifocfgpath) != STD_E_OK) {

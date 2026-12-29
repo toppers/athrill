@@ -1409,14 +1409,6 @@ void MachineConfig::parse_devcfg_environment(TokenStringType* strp)
 
 Std_ReturnType MachineConfig::get_devcfg_string(const char* key, char **value, bool echo)
 {
-	if (disks != nullptr) {
-		for (uint32 i = 0; i < disks->count; i++) {
-			if (strcmp(key, disks->disks[i].setting) == 0) {
-				*value = const_cast<char *>(disks->disks[i].path);
-				return STD_E_OK;
-			}
-		}
-	}
 	int i;
 	TokenStringType token;
 

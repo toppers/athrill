@@ -139,11 +139,10 @@ inline bool zero(const uint8_t *data, size_t size)
 }
 
 // Patch the length once per run. The input is read only once.
-inline void pack(std::ostream &out, uint64_t size, const uint8_t *memory, std::istream *disk = nullptr)
+inline void pack(std::ostream &out, uint64_t size, const uint8_t *memory)
 {
 	write(out, "ATHBLK01", 8);
 	put(out, size);
-	uint8_t buffer[4096];
 	uint64_t length = 0;
 	std::streampos position;
 	auto finish = [&] {
@@ -157,14 +156,8 @@ inline void pack(std::ostream &out, uint64_t size, const uint8_t *memory, std::i
 		}
 	};
 	for (uint64_t offset = 0; offset < size;) {
-		size_t count = static_cast<size_t>(std::min<uint64_t>(sizeof(buffer), size - offset));
-		const uint8_t *data = buffer;
-		if (disk != nullptr) {
-			read(*disk, buffer, count);
-		}
-		else {
-			data = memory + offset;
-		}
+		size_t count = static_cast<size_t>(std::min<uint64_t>(4096, size - offset));
+		const uint8_t *data = memory + offset;
 		if (zero(data, count)) {
 			finish();
 		}
@@ -184,14 +177,14 @@ inline void pack(std::ostream &out, uint64_t size, const uint8_t *memory, std::i
 	put(out, 0);
 }
 
-inline uint64_t unpack(std::istream &in, uint8_t *memory, uint64_t expected, std::ostream *disk = nullptr)
+inline void unpack(std::istream &in, uint8_t *memory, uint64_t expected)
 {
 	char magic[8];
 	read(in, magic, 8);
 	require(std::memcmp(magic, "ATHBLK01", 8) == 0, "invalid blocks header");
 	uint64_t size = get(in);
 	require(size <= INT64_MAX, "blocks too large");
-	require(disk != nullptr || size == expected, "wrong memory size");
+	require(size == expected, "wrong memory size");
 	uint64_t end = 0;
 	uint8_t buffer[4096];
 	for (;;) {
@@ -203,22 +196,16 @@ inline uint64_t unpack(std::istream &in, uint8_t *memory, uint64_t expected, std
 		}
 		if (length == 0) {
 			require(offset == size && in.peek() == EOF && !in.bad(), "invalid blocks end");
-			return size;
+			return;
 		}
 		require((end == 0 || offset > end) && offset % 4096 == 0
 			&& (offset + length == size || length % 4096 == 0), "invalid blocks run");
-		if (disk != nullptr) {
-			disk->seekp(static_cast<std::streamoff>(offset));
-		}
 		end = offset + length;
 		while (offset < end) {
 			size_t count = static_cast<size_t>(std::min<uint64_t>(sizeof(buffer), end - offset));
 			uint8_t *data = memory == nullptr ? buffer : memory + offset;
 			read(in, data, count);
 			require(!zero(data, count), "zero block in run");
-			if (disk != nullptr) {
-				write(*disk, data, count);
-			}
 			offset += count;
 		}
 	}

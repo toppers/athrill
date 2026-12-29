@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <locale>
 #include <sstream>
+#include <tuple>
 
 namespace snapshot {
 namespace {
@@ -98,9 +99,6 @@ std::string filename(const Part &part, size_t index)
 		&& part.name.size() > 2 && part.name.find_first_not_of("0123456789abcdef", 2) == part.name.npos) {
 		return prefix + part.name.substr(2) + ".mem";
 	}
-	if (part.kind == "disk") {
-		return prefix + "disk-" + std::to_string(index) + ".mem";
-	}
 	if (part.name.empty() && (part.kind == "cpu" || part.kind == "clock" || part.kind == "console"
 		|| part.kind == "runtime" || part.kind == "memory-map" || part.kind == "bus" || part.kind == "world")) {
 		return prefix + part.kind + ".bin";
@@ -158,7 +156,7 @@ void Store::phase(AthrillStateMode mode)
 {
 	api.mode = io.mode = mode;
 	for (auto &part : parts) {
-		part.used = part.kind == "disk";
+		part.used = part.kind == "disk" && mode == ATHRILL_STATE_LOAD;
 	}
 }
 
@@ -378,53 +376,65 @@ void Store::add_outside(const char *kind, const char *need)
 	}
 }
 
+namespace {
+std::string image_hash(const fs::path &path, uint64_t size)
+{
+	// Several machines and successive saves can all use one image.
+	static std::map<std::tuple<fs::path, uint64_t, fs::file_time_type>, std::string> hashes;
+	const auto time = fs::last_write_time(path);
+	auto key = std::make_tuple(path, size, time);
+	auto found = hashes.find(key);
+	if (found != hashes.end()) {
+		return found->second;
+	}
+	auto digest = hash_file(path);
+	require(fs::file_size(path) == size && fs::last_write_time(path) == time, "image changed while hashing");
+	hashes.emplace(std::move(key), digest);
+	return digest;
+}
+}
+
 void Store::disk(const char *setting, const char *path)
 {
-	if (api.mode != ATHRILL_STATE_ASK) {
+	if (api.mode == ATHRILL_STATE_LOAD) {
 		return;
 	}
 	if (machine == shared || !setting || !*setting || !path || !*path) {
 		refuse("disk", "", "invalid disk");
 		return;
 	}
-	if (!disk_paths.emplace(std::make_pair(machine, setting), path).second) {
-		refuse("disk", setting, "duplicate disk");
-		return;
-	}
-	std::error_code error;
-	if (!fs::is_regular_file(path, error)) {
-		refuse("disk", setting, "cannot read disk");
-	}
-}
-
-void Store::save_disks()
-{
-	for (const auto &entry : disk_paths) {
-		machine = entry.first.first;
-		const auto &name = entry.first.second;
-		try {
-			require(std::none_of(parts.begin(), parts.end(), [&](const Part &part) {
-				return part.machine == machine && part.kind == "disk" && part.name == name;
-			}), "duplicate disk");
+	try {
+		auto it = std::find_if(parts.begin(), parts.end(), [&](const Part &part) {
+			return part.machine == machine && part.kind == "disk" && part.name == setting;
+		});
+		if (api.mode == ATHRILL_STATE_ASK) {
+			require(it == parts.end(), "duplicate disk");
+			require(fs::is_regular_file(path) && std::ifstream(path, std::ios::binary).is_open(), "cannot read image");
 			Part part{};
 			part.machine = machine;
 			part.kind = "disk";
-			part.name = name;
-			part.type = "blocks";
+			part.name = setting;
+			part.type = "image";
 			part.version = 1;
-			part.file = filename(part, parts.size());
-			std::ifstream in(entry.second, std::ios::binary);
-			require(in.is_open(), "cannot open disk");
-			std::ofstream out(root / part.file, std::ios::binary);
-			pack(out, fs::file_size(entry.second), nullptr, &in);
-			close(out);
-			part.size = fs::file_size(root / part.file);
-			part.digest = hash_file(root / part.file);
 			parts.push_back(std::move(part));
+			return;
 		}
-		catch (const std::exception &e) {
-			refuse("disk", name, e.what());
+		require(it != parts.end(), "missing disk part");
+		require(!it->used, "duplicate disk");
+		it->used = true;
+		require(fs::is_regular_file(path), "cannot read image");
+		auto size = fs::file_size(path);
+		if (api.mode == ATHRILL_STATE_CHECK) {
+			require(size == it->size, "wrong image size");
+			require(image_hash(path, size) == it->digest, "wrong image SHA-256");
 		}
+		else {
+			it->size = size;
+			it->digest = image_hash(path, size);
+		}
+	}
+	catch (const std::exception &e) {
+		refuse("disk", setting, std::string(path) + ": " + e.what());
 	}
 }
 
@@ -432,7 +442,7 @@ void Store::verify_files()
 {
 	std::set<std::string> files;
 	for (const auto &part : parts) {
-		if (part.kind == "noise") {
+		if (part.kind == "noise" || part.kind == "disk") {
 			continue;
 		}
 		try {
@@ -444,39 +454,6 @@ void Store::verify_files()
 		catch (const std::exception &e) {
 			error(part, e.what());
 		}
-	}
-}
-
-void Store::unpack_disks()
-{
-	disks.resize(programs.machines.size());
-	for (const auto &part : parts) {
-		if (part.kind != "disk") {
-			continue;
-		}
-		try {
-			require(part.machine != shared && !part.name.empty() && part.type == "blocks" && part.version == 1,
-				"invalid disk part");
-			if (temporary.path.empty()) {
-				temporary.temporary();
-			}
-			auto &images = disks[part.machine];
-			auto path = temporary.path / (std::to_string(part.machine) + "-" + std::to_string(images.entries.size()));
-			std::ifstream in(root / part.file, std::ios::binary);
-			std::ofstream out(path, std::ios::binary);
-			require(out.is_open(), "cannot create private disk");
-			auto size = unpack(in, nullptr, 0, &out);
-			close(out);
-			fs::resize_file(path, size);
-			images.paths.push_back(path.string());
-			images.entries.push_back({part.name.c_str(), images.paths.back().c_str()});
-		}
-		catch (const std::exception &e) {
-			error(part, e.what());
-		}
-	}
-	for (auto &images : disks) {
-		images.view = {static_cast<uint32_t>(images.entries.size()), images.entries.data()};
 	}
 }
 
@@ -514,9 +491,6 @@ bool Store::open(const std::string &dir, const std::map<std::string, uint64_t> &
 				refuse("noise", seed.first, "no such noise part");
 			}
 		}
-		if (ok()) {
-			unpack_disks();
-		}
 	}
 	catch (const std::exception &e) {
 		refuse("snapshot.json", dir, e.what());
@@ -544,9 +518,6 @@ bool Store::save(const std::string &dir, const std::function<void(AthrillStateMo
 			fs::create_directory(root / std::to_string(i));
 		}
 		visit(ATHRILL_STATE_SAVE);
-		if (ok()) {
-			save_disks();
-		}
 		if (!ok()) {
 			return false;
 		}

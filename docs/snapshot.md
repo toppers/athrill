@@ -27,15 +27,19 @@ The second command behaves from 12.5 s on as the first one did.
 A time is a whole number with `us`, `ms` or `s`, as in [test files](test-files.md). Both need machines that share
 their time, so `--machine` or `--test`. A single `--machine` gets the built-in conductor when one of them is given.
 
+**A run with a save or restore opens the SD card image read-only.** The program's writes go to a private file
+for each machine. Only a snapshot keeps them after the run. Keep the original image unchanged for as long as
+you need the snapshot. You can move it and set the new path in the device configuration.
+
 A snapshot is never changed after it was made. `--save` to a directory that exists is an error.
 If a save asked for with `--save` or `save` is refused, Athrill prints all reasons. A test fails at that step.
 With `--save` the machines go on, and the exit status is 1 at the end.
 
 ## Before you give a snapshot away
 
-**The memory and the disks have everything the program had: typed text, keys, passwords, file contents.** That
-Athrill writes no password to `outside` does not change this. Give a snapshot only to people who may have all of it, and do
-not put one into a public repository or an artifact of CI unless the machine was made for that.
+Memory and changed disk blocks can contain typed text, keys, passwords and file contents. Give a snapshot and
+the image it needs only to people who may have all of it. Keep them out of public repositories and CI artifacts
+unless the machine was made for that.
 
 ## The moment
 
@@ -69,8 +73,10 @@ computes are completed, and their unread results are saved.
 1. `snapshot.json` is read, and the size and SHA-256 of every file are checked.
 2. Versions, programs, settings and options are compared with this start.
 3. The machines are built and started as usual, but told that they are being restored. A part then does not open
-   anything outside, start physics steps or send. Disk images are private copies from the snapshot.
-4. *Check.* Every part reads its values and checks them. Nothing is changed yet. All reasons are printed together.
+   outputs, start physics steps or send. Each machine opens its configured disk image read-only and creates
+   its own empty file for changes.
+4. *Check.* Every part reads its values and checks them. The host compares the size and SHA-256 of each
+   configured disk image with the manifest. Nothing is changed yet. All reasons are printed together.
 5. *Load.* Every part takes its values. No interrupt, callback, byte or write to a register happens.
 6. *Loaded.* All values are in. Every part makes what it derives from its own values and opens its outputs.
 7. The machines run.
@@ -80,7 +86,7 @@ computes are completed, and their unread results are saved.
 ```text
 ready/
   snapshot.json
-  0/cpu.bin  0/clock.bin  0/runtime.bin  0/c0000000.mem  0/part-6.bin  0/disk-0.mem
+  0/cpu.bin  0/clock.bin  0/runtime.bin  0/c0000000.mem  0/part-6.bin
   bus.bin
 ```
 
@@ -111,7 +117,8 @@ The file names are for people. Only `snapshot.json` says what a file is.
       {"kind": "memory", "name": "0xc0000000", "type": "blocks", "version": 1, "file": "0/c0000000.mem", "size": 81944, "sha256": "..."},
       {"kind": "runtime", "name": "", "type": "athrill-device", "version": 1, "file": "0/runtime.bin", "size": 210, "sha256": "..."},
       {"kind": "device", "name": "/soc/serial@1d0c000", "type": "ti,am1808-uart", "version": 1, "file": "0/part-6.bin", "size": 97, "sha256": "..."},
-      {"kind": "disk", "name": "DEVICE_CONFIG_SDCARD_IMAGE", "type": "blocks", "version": 1, "file": "0/disk-0.mem", "size": 1048616, "sha256": "..."},
+      {"kind": "device", "name": "/soc/mmc/sd-card", "type": "zephyr,sdmmc-disk", "version": 1, "file": "0/part-7.bin", "size": 105, "sha256": "..."},
+      {"kind": "disk", "name": "DEVICE_CONFIG_SDCARD_IMAGE", "type": "image", "version": 1, "size": 1048576, "sha256": "..."},
       {"kind": "noise", "name": "/body/gyro", "type": "...", "version": 1, "values": {"seed": 7, "drift": 0.0125}}
     ]
   }],
@@ -141,13 +148,13 @@ The snapshot has no date and no path, so two saves of the same state are the sam
 
 A part's file is its values in the order of its function, without names or padding. Integers are little endian and
 have a fixed width, a boolean is one byte with 0 or 1, and floating-point numbers are their IEEE 754 bits.
-A list is its count and then its elements. A part with `values` instead of a file is in the JSON with the names. It is
-used for noise, so that people can read and change it. An integer above 2^53 is a string of its hexadecimal digits,
-and so is a floating-point number that is not finite.
+A list is its count and then its elements. A noise part has named `values` in the JSON, so that people can
+read and change it. An integer above 2^53 is a string of its hexadecimal digits, and so is a floating-point
+number that is not finite.
 
 ### Memory and disks
 
-A `blocks` file has the size of the region and only those blocks of 4096 bytes that are not all zero:
+A memory `blocks` file has the size of the region and only those blocks of 4096 bytes that are not all zero:
 
 ```text
 "ATHBLK01"   u64 size    { u64 offset   u64 length   length bytes } ...   u64 size   u64 0
@@ -158,11 +165,27 @@ A region or a unit of the heap without memory behind it is noted in the part `me
 zeros. The same part has the heap's bookkeeping and the regions found last: with overlapping regions they
 decide which one an access gets.
 
+A disk entry gives the setting, size and SHA-256 of the whole image. It has no `file`. The card's part
+(`zephyr,sdmmc-disk`, version 1) has its usual values followed by the changes:
+
+```text
+u64 count   { u64 unit   4096 bytes } ...
+```
+
+The first write to a unit copies its 4096 bytes into the machine's sparse file at the same offset. From then
+on the machine reads and writes that unit there. The numbers start at zero and strictly increase in the
+snapshot. A write counts even if the bytes equal the image or are all zero. Reset keeps the changes.
+A restore puts them in a fresh file, so its next save includes the changes from both runs.
+
+The host refuses a save if the image was replaced or its size or modification time changed since opening,
+or if a read or write of the disk failed earlier in the run.
+On restore a missing image or a mismatch names the setting and path. Two machines can share the same image.
+
 ### Only the difference to an earlier snapshot
 
 *Not in the first version, which refuses a part with `base`.*
 
-Memory and disks can refer to another snapshot. Such a part has one more member:
+Memory can refer to another snapshot. Such a part has one more member:
 
 ```json
 {"kind": "memory", "name": "0x0", "type": "blocks", "version": 1, "file": "0/0.mem", "size": 5242920, "sha256": "...",
@@ -189,20 +212,14 @@ Measured on an Apple Silicon Mac with 1 GiB of random data, in seconds. The comp
 | SHA-256 of a file, the portable code of the first version | 4.9 |
 | Look for zeros in empty memory | 0.2 |
 | Check a `blocks` file and read it into memory | 0.5 |
-| Make a private disk image from a `blocks` file | 2.8 |
 | SHA-256 of a file with the CPU's instructions for it (OpenSSL) | 0.6 |
-| Let the file system share a copy (`clonefile`) | 0.005 for 2 GiB |
 
-So a machine with 1 GiB of used memory and 4 GiB of used disk needs about 35 s to save and 37 s to restore with the first
-version. That is enough for small boards, but not for Linux. These steps come before the Linux boards, in this order:
+These are timings for individual steps. With the portable hash, a 4 GiB image takes about 20 s to hash
+the first time. The process reuses the hash for the same path, size and modification time. Each save
+writes only the marked units of the disk. A restore checks the image and reads those units.
 
-1. SHA-256 with the CPU's instructions where it has them, and while a file is written instead of afterwards. About 14 s
-   to restore.
-2. A disk is an image as it is (type `image`), not `blocks`. The file system shares its copy where it can (APFS, Btrfs,
-   XFS), else it is copied. About 4 s.
-3. A file is hashed once: its result is kept in the user's cache with the file's device, inode, size and time of change, and
-   is used while these are the same. Windows always hashes. About 0.5 s from the second restore on.
-4. Only the difference, below. It also makes a snapshot smaller.
+For larger boards the next steps are to use the CPU's SHA-256 instructions where available, hash a
+part while writing it and save only the difference in memory, as above.
 
 Restoring once and copying the process for each test, as `--test` does, needs none of this again.
 
@@ -305,20 +322,13 @@ typedef struct {
 | Conductor | inside athrill3: `resume_conductor(conductor, boundary)` | another one (`--time`) is refused |
 
 ```c
-	/* After create, before load: the machine will be restored. The disks of parts are used in place of the
-	 * configured ones. */
-	int (*restoring)(AthrillCpuMachine *machine, const AthrillStateDisks *disks);
+	/* After create, before load, for a run with snapshots. The private directory lasts until destroy. */
+	void (*snapshots)(AthrillCpuMachine *machine, const char *directory, int restoring);
 	/* At a boundary with the machine waiting, or after start and before run. */
 	void (*state)(AthrillCpuMachine *machine, const AthrillStateParts *parts);
 
-/* In athrill_state.h: the private copies that take the place of configured disk images */
-typedef struct {
-	uint32_t count;
-	const struct {
-		const char *setting;	/* the key in the device configuration */
-		const char *path;
-	} *disks;
-} AthrillStateDisks;
+/* In AthrillStateIo, called from the part's fields in every mode */
+	void (*disk)(void *context, const char *setting, const char *path);
 
 /* athrill_physics_state, athrill_device_bus_state */
 typedef void (*AthrillPhysicsState)(const AthrillStateParts *parts);
@@ -335,8 +345,8 @@ once. So the word is passed on from the outside to the inside, always before the
 
 | Who is told | How |
 |---|---|
-| A CPU module | `restoring` before `load` |
-| A device model | the host function `restoring()`, valid from `create` on |
+| A CPU module | `snapshots` with `restoring` set before `load` |
+| A device model | the host functions `restoring()` and `changes_directory()`, valid from `create` on |
 | A physics module | an optional symbol, `athrill_physics_restoring`, called before `open` |
 | A library that a device model or a physics module uses | an argument or a call of its own before it makes a world, a vehicle or a sensor |
 
@@ -381,8 +391,9 @@ Generators of another C++ standard library go on with other numbers, so the sens
 
 ## Normal runs
 
-Without `--save` and `--restore` nothing is added to an instruction, a memory access, a device access or a tick. The
-conductor gets no callback that it did not have before. With `--save` there is one comparison at each boundary.
+Without a save or restore the SD card opens the image for reading and writing as usual. A block access
+checks for a changes file once and uses the same system calls as before. The conductor gets no extra
+callback. With `--save` there is one comparison at each boundary.
 
 ## Tests
 
@@ -414,7 +425,7 @@ A tool compares the members of each state's structs with its function and fails 
 
 ## Later
 
-- The difference to an earlier snapshot, as above.
+- The difference in memory to an earlier snapshot, as above.
 - A tool that compares two snapshots and names the first part and value in which they differ. The files have no names,
   so it asks the parts: `AthrillStateIo` gets the name of each value.
 - `boot.py` for the Raspberry Pi saves and restores. It prepares the entry for ssh, and tells how to log in when that

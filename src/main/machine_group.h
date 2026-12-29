@@ -14,8 +14,8 @@ public:
 	// argv[0] is --machine. A failure is told on stderr.
 	bool parse(int argc, const char *argv[], size_t index);
 	bool open_outputs(size_t index);
-	// Returns an exit status. disks: the machine will be restored, with these images.
-	int create(size_t index, const AthrillStateDisks *disks);
+	// Returns an exit status.
+	int create(size_t index, const char *directory, bool restoring);
 
 	ConsoleMode console_mode = CONSOLE_DEFAULT;
 

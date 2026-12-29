@@ -79,7 +79,7 @@ machine_state.cpp AthrillMachineDeviceBus.ops Host bus functions set by set_devi
 machine_state.cpp AthrillMachineDeviceBus.bus Host bus instance set by set_device_bus.
 machine_state.cpp AthrillMachineDeviceBus.machine The host passes the group index to set_device_bus.
 
-machine_state.cpp MachineConfig.disks The host supplies the private disk paths on restore.
+machine_state.cpp MachineConfig.changes_directory The host supplies a private directory for this run.
 machine_state.cpp MachineConfig.restoring Set from the restore request and cleared on LOADED.
 machine_state.cpp MachineConfig.memory_map load_memmap reads the checked memory map file again.
 machine_state.cpp MachineConfig.debug_options configure_cpu reads the settings before CHECK.

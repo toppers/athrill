@@ -13,7 +13,8 @@
 struct AthrillCpuMachine {
 	MachineGroup group;
 	size_t index;
-	const AthrillStateDisks *disks = nullptr;	/* not NULL: it is being restored */
+	const char *directory = nullptr;
+	bool restoring = false;
 };
 
 namespace {
@@ -32,22 +33,22 @@ AthrillCpuMachine *create(int argc, const char *const argv[], uint32_t index, in
 	return machine.release();
 }
 
-void restoring(AthrillCpuMachine *machine, const AthrillStateDisks *disks)
+void snapshots(AthrillCpuMachine *machine, const char *directory, int restoring)
 {
-	static const AthrillStateDisks empty{};
-	machine->disks = disks != nullptr ? disks : &empty;
+	machine->directory = directory;
+	machine->restoring = restoring != 0;
 }
 
 int load(AthrillCpuMachine *machine)
 {
 #ifndef ATHRILL_TARGET_HAS_STATE
-	if (machine->disks) {
+	if (machine->restoring) {
 		std::fprintf(stderr, "ERROR: machine group %zu: %s has no snapshot support\n",
 			machine->index, ATHRILL_TARGET_ARCH);
 		return 1;
 	}
 #endif
-	return machine->group.create(machine->index, machine->disks);
+	return machine->group.create(machine->index, machine->directory, machine->restoring);
 }
 
 AthrillConsoleMode console_mode(const AthrillCpuMachine *machine)
@@ -199,7 +200,7 @@ const AthrillCpuModule module = {
 	console_input_supported,
 	console_input,
 	[](const AthrillCpuMachine *machine) { return machine->group.machine->copy_refusal; },
-	restoring,
+	snapshots,
 	state,
 	[](const AthrillCpuMachine *machine, void *context, IdentityItem item) {
 		machine->group.machine->identity(context, item);

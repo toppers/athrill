@@ -60,7 +60,8 @@ typedef struct {
 	void (*refuse)(void *context, const char *reason);
 	/* Something of the host is connected. need: what has to be there on restore. For asking. */
 	void (*outside)(void *context, const char *kind, const char *need);
-	/* The host's file with a disk's contents. setting: the key of its path in the device configuration. For asking. */
+	/* The read-only image that this part's changes refer to. Give the same setting in every mode.
+	 * The host checks the file on asking, records its size and hash on saving and compares them on checking. */
 	void (*disk)(void *context, const char *setting, const char *path);
 } AthrillStateIo;
 
@@ -83,17 +84,6 @@ typedef struct {
 	void (*refuse)(void *context, const char *kind, const char *name, const char *reason);
 	void (*outside)(void *context, const char *kind, const char *need);
 } AthrillStateParts;
-
-/* The private copies that take the place of the configured disk images on a restore */
-typedef struct {
-	const char *setting;	/* the key in the device configuration */
-	const char *path;
-} AthrillStateDisk;
-
-typedef struct {
-	uint32_t count;
-	const AthrillStateDisk *disks;
-} AthrillStateDisks;
 
 /*
  * Optional functions of a physics module and of the device bus module. Without them a snapshot is refused.

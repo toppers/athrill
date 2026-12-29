@@ -40,18 +40,9 @@ struct Part {
 	bool used = false;
 };
 
-struct Disks {
-	std::deque<std::string> paths;
-	std::vector<AthrillStateDisk> entries;
-	AthrillStateDisks view{};
-};
-
 class Store {
 	fs::path root;
-	Directory temporary;
-	std::vector<Disks> disks;
-	std::vector<Part> parts;
-	std::map<std::pair<size_t, std::string>, std::string> disk_paths;
+	std::deque<Part> parts;
 	Json outside{Json::array};
 	size_t machine = shared;
 	Part *current = nullptr;
@@ -69,8 +60,6 @@ class Store {
 	void read_manifest(Json root);
 	Json manifest() const;
 	void verify_files();
-	void unpack_disks();
-	void save_disks();
 	void begin(const char *kind, const char *name, const char *type, uint32_t version);
 	void end();
 	void memory(uint64_t start, uint8_t *data, uint64_t size);
@@ -95,7 +84,6 @@ public:
 	void complete();
 	bool save(const std::string &dir, const std::function<void(AthrillStateMode)> &visit);
 	bool open(const std::string &dir, const std::map<std::string, uint64_t> &seeds);
-	const AthrillStateDisks *images(size_t index) const { return &disks[index].view; }
 	bool compare(const Programs &actual);
 };
 

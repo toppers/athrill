@@ -17,7 +17,12 @@ modules = ["--device-bus", world, "--bus-config", "config", "--physics", world]
 def run(*args, status=0, **env):
     result = subprocess.run([cpu, *args], capture_output=True, env={**os.environ, **env}, timeout=10)
     assert result.returncode == status, (args, result.returncode, result.stdout, result.stderr)
-    return result.stderr.decode()
+    log = result.stderr.decode()
+    directories = [Path(line.removeprefix("changes directory ")) for line in log.splitlines()
+                   if line.startswith("changes directory ")]
+    assert len(set(directories)) == len(directories)
+    assert all(not directory.exists() for directory in directories), directories
+    return log
 
 
 def files(path):
@@ -38,6 +43,10 @@ def blocks(size, *runs):
             + struct.pack("<QQ", size, 0))
 
 
+def part(parts, kind):
+    return next(p for p in parts if p["kind"] == kind)
+
+
 def formats():
     data = manifest("a")
     assert data["time_ns"] == 2000000 and data["window_ns"] == 1000000
@@ -49,15 +58,20 @@ def formats():
             if part["kind"] == "noise":
                 assert part["values"] == {"seed": 7, "drift": 0.125}
                 continue
+            if part["kind"] == "disk":
+                image = Path("disk").read_bytes()
+                assert part == {"kind": "disk", "name": "image", "type": "image", "version": 1,
+                                "size": len(image), "sha256": hashlib.sha256(image).hexdigest()}
+                continue
             value = (Path("a") / part["file"]).read_bytes()
             assert part["sha256"] == hashlib.sha256(value).hexdigest()
             assert len(value) == part["size"]
     assert Path("a/0/cpu.bin").read_bytes() == struct.pack("<QIHibfd3s", 2000000, 2, 0x1234, -2,
-                                                            1, 1.5, -2.0, b"\0\1\xff")
+                                                            1, 1.5, -2.0, b"\0\1\xff") + b"\1\2" + bytes(4)
+    assert Path("a/1/cpu.bin").read_bytes()[-6:] == b"\2\3" + bytes(4)
     assert Path("a/0/1000.mem").read_bytes() == blocks(8193, (0, b"\3" + bytes(4095)
                                                                  + b"\2" + bytes(4095) + b"\3"))
-    disk = next(p for p in data["machines"][0]["parts"] if p["kind"] == "disk")
-    assert (Path("a") / disk["file"]).read_bytes() == blocks(8195, (8192, b"\xff\1\2"))
+    assert not list(Path("a").rglob("disk*"))
     assert Path("a/bus.bin").read_bytes() == struct.pack("<QI", 3000000, 0)
     assert Path("b/bus.bin").read_bytes() == struct.pack("<QI", 0, 1)
     assert Path("a/world.bin").read_bytes() == struct.pack("<QQ", 3000000, 13)
@@ -88,11 +102,14 @@ def errors():
     reject("wrong type", lambda parts: parts[0].update(type="other"))
     reject("base", lambda parts: parts[0].update(base={}))
     reject("invalid file name", lambda parts: parts[0].update(file="0/../0/cpu.bin"))
+    reject("unknown member", lambda parts: part(parts, "disk").update(file="disk"))
+    reject("invalid disk part", lambda parts: part(parts, "disk").update(type="blocks"))
+    reject("unused part", lambda parts: parts.append(dict(part(parts, "disk"), name="extra")))
     reject("unknown member", lambda parts: parts[0].update(other=1))
-    reject("unknown noise value", lambda parts: parts[2]["values"].update(other=1))
-    reject("unused part", lambda parts: parts.append(dict(parts[2], name="extra")))
+    reject("unknown noise value", lambda parts: part(parts, "noise")["values"].update(other=1))
+    reject("unused part", lambda parts: parts.append(dict(part(parts, "noise"), name="extra")))
     reject("duplicate part", lambda parts: parts.append(parts[0]))
-    reject("value out of range", lambda parts: parts[2]["values"].update(seed="10000000000000000"))
+    reject("value out of range", lambda parts: part(parts, "noise")["values"].update(seed="10000000000000000"))
     for text in ['{"format":1,"format":1}', "[]" + "!", "[" * 32 + "]" * 32, '{"time_ns":01}']:
         Path("bad/snapshot.json").write_text(text)
         restore("bad", status=1, NO_CREATE="1")
@@ -112,8 +129,7 @@ def errors():
 def test_files():
     path = Path("tests")
     path.mkdir()
-    for i in range(2):
-        (path / f"disk-{i}").write_bytes(b"disk")
+    (path / "disk").write_bytes(b"disk")
     common = f'--device-bus "{world}" --bus-config config --physics "{world}"'
     steps = 'machine a first\nmachine b second\n'
     tail = 'a: wait "leftright"\nb: wait "leftright"\npause 1ms\nsave "end"\n'
@@ -129,25 +145,41 @@ def test_files():
     assert manifest("tests/start")["test"]["limit_ns"] == 3000000
     (path / "fail.test").write_text(steps + 'save "start"\n')
     run("--test", "tests/fail.test", status=1)
+    if os.name == "posix":
+        (path / "copies.test").write_text(steps + 'pause 1ms\nsave "common"\n'
+                                         'test "one"\npause 2ms\nsave "one"\n'
+                                         'test "two"\npause 2ms\nsave "two"\n')
+        run("--test", "tests/copies.test", "--jobs", "2")
+        assert files("tests/one") == files("tests/two")
+        assert (path / "disk").read_bytes() == b"disk"
 
 
 def main():
     Path("config").write_bytes(b"config")
-    for i in range(2):
-        Path(f"disk-{i}").write_bytes(bytes(8192) + b"\xff")
+    image = Path("disk")
+    contents = bytes(8192) + b"\xff"
+    image.write_bytes(contents)
+    modified = image.stat().st_mtime_ns
     run(*modules, "--save", "1500us:a", "--save", "2ms:same", "--save", "4ms:b", *machines)
     formats()
     before = files("a")
     assert before == files("same")
-    disks = [Path(f"disk-{i}").read_bytes() for i in range(2)]
     log = restore("a", "--save", "2ms:copy", "--save", "4ms:again")
+    assert log.count("changes directory ") == 2
     assert files("copy") == before and files("again") == files("b")
-    assert files("a") == before and [Path(f"disk-{i}").read_bytes() for i in range(2)] == disks
-    for line in log.splitlines():
-        if line.startswith("private disk "):
-            assert not Path(line[len("private disk "):]).exists()
+    assert files("a") == before and image.read_bytes() == contents and image.stat().st_mtime_ns == modified
+    Path("moved").write_bytes(contents)
+    restore("a", "--save", "4ms:moved-save", IMAGE="moved")
+    assert files("moved-save") == files("b")
+    for path, data, reason in [("other", bytes(len(contents)), "SHA-256"),
+                               ("short", contents[:-1], "size"), ("missing", None, "read")]:
+        if data is not None:
+            Path(path).write_bytes(data)
+        log = restore("a", status=1, IMAGE=path)
+        assert "disk image" in log and path in log and reason in log
+    restore("a", status=1, NO_LOAD="1")
     restore("a", "--noise-seed", "gyro=18446744073709551615", "--save", "2ms:seed")
-    assert manifest("seed")["machines"][0]["parts"][2]["values"]["seed"] == "ffffffffffffffff"
+    assert part(manifest("seed")["machines"][0]["parts"], "noise")["values"]["seed"] == "ffffffffffffffff"
     errors()
     message = run(*modules, "--save", "1ms:refused", *machines, status=1, REFUSE="1")
     assert "busy bus" in message and "busy cpu" in message
@@ -166,7 +198,7 @@ def main():
             resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
 
         # A small disk lets the CPU run. The memory part exceeds the file limit.
-        Path("disk-0").write_bytes(b"disk")
+        Path("disk").write_bytes(b"disk")
         result = subprocess.run([cpu, "--save", "1ms:full", "--machine", "first"],
                                 preexec_fn=limit, capture_output=True, timeout=10)
         assert result.returncode == 1 and b"memory" in result.stderr

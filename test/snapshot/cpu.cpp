@@ -17,6 +17,8 @@ struct AthrillCpuMachine {
 	uint32_t index;
 	std::string program;
 	std::string disk;
+	std::fstream changes;
+	uint8_t written[6]{};
 	uint64_t now = 0;
 	uint32_t count = 0;
 	uint16_t small = 0x1234;
@@ -51,23 +53,20 @@ AthrillCpuMachine *create(int argc, const char *const argv[], uint32_t index, in
 	auto *m = new AthrillCpuMachine;
 	m->index = index;
 	m->program = argv[0];
-	m->disk = "disk-" + std::to_string(index);
+	m->disk = std::getenv("IMAGE") ? std::getenv("IMAGE") : "disk";
 	return m;
 }
 
-void restoring(AthrillCpuMachine *m, const AthrillStateDisks *disks)
+void snapshots(AthrillCpuMachine *m, const char *directory, int restoring)
 {
-	m->restoring = true;
-	if (disks->count != 1 || std::strcmp(disks->disks[0].setting, "image") != 0) {
-		std::abort();
-	}
-	m->disk = disks->disks[0].path;
-	std::fprintf(stderr, "private disk %s\n", m->disk.c_str());
+	m->restoring = restoring;
+	std::fprintf(stderr, "changes directory %s\n", directory);
+	m->changes.open(std::string(directory) + "/image", std::ios::in | std::ios::out | std::ios::binary | std::ios::trunc);
 }
 
 int load(AthrillCpuMachine *m)
 {
-	if (m->restoring != (std::getenv("RESTORE") != nullptr)) {
+	if (!m->changes || m->restoring != (std::getenv("RESTORE") != nullptr) || std::getenv("NO_LOAD")) {
 		return 1;
 	}
 	if (!m->restoring) {
@@ -96,15 +95,20 @@ void state(AthrillCpuMachine *m, const AthrillStateParts *parts)
 	}
 	if (auto *io = parts->begin(parts->context, "cpu", "", "fake", 1)) {
 		ATHRILL_STATE_U64(io, m, now);
-		ATHRILL_STATE_U32(io, m, count, 100);
+		ATHRILL_STATE_U32(io, m, count, sizeof(m->written));
 		ATHRILL_STATE_U16(io, m, small, UINT16_MAX);
 		ATHRILL_STATE_S32(io, m, sign);
 		ATHRILL_STATE_BOOL(io, m, flag);
 		ATHRILL_STATE_F32(io, m, single);
 		ATHRILL_STATE_F64(io, m, real);
 		ATHRILL_STATE_BYTES(io, m, bytes);
-		if (parts->mode == ATHRILL_STATE_ASK) {
-			io->disk(io->context, "image", m->disk.c_str());
+		io->disk(io->context, "image", m->disk.c_str());
+		ATHRILL_STATE_BYTES(io, m, written);
+		if (io->mode == ATHRILL_STATE_LOAD) {
+			m->changes.write(reinterpret_cast<const char *>(m->written), m->count);
+			if (!m->changes) {
+				io->refuse(io->context, "cannot load changes");
+			}
 		}
 		parts->end(parts->context);
 	}
@@ -147,10 +151,18 @@ int run(AthrillCpuMachine *m)
 		}
 		m->count++;
 		m->memory[0]++;
-		std::ofstream out(m->disk, std::ios::binary | std::ios::app);
-		out.put(static_cast<char>(m->count));
-		out.close();
-		if (!out) {
+		// Read the previous byte from the open file, including in a copy of the process.
+		if (m->count > 1) {
+			m->changes.seekg(m->count - 2);
+			if (m->changes.get() != m->written[m->count - 2]) {
+				return 1;
+			}
+		}
+		m->written[m->count - 1] = static_cast<uint8_t>(m->count + m->index);
+		m->changes.seekp(m->count - 1);
+		m->changes.put(static_cast<char>(m->written[m->count - 1]));
+		m->changes.flush();
+		if (!m->changes) {
 			return 1;
 		}
 		if (m->output) {
@@ -175,7 +187,8 @@ const AthrillCpuModule module{
 	[](AthrillCpuMachine *m) { m->stopped = true; },
 	[](AthrillCpuMachine *m) { delete m; },
 	[](AthrillCpuMachine *m, AthrillConsoleOutput output, void *context) { m->output = output; m->console = context; },
-	nullptr, nullptr, nullptr, restoring, state, identity
+	nullptr, nullptr, [](const AthrillCpuMachine *) -> const char * { return nullptr; },
+	snapshots, state, identity
 };
 }
 

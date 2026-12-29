@@ -56,7 +56,7 @@ public:
 	// The caller owns the options and their data, which must outlive the machine.
 	// Section and DWARF tables borrow the ELF buffer in options.load_file,
 	// including across a Hakoniwa reload, which restores guest bytes.
-	static Handle create(const CmdOptionType &options, MachineError &error, const AthrillStateDisks *disks = nullptr);
+	static Handle create(const CmdOptionType &options, MachineError &error, const char *directory = nullptr, bool restoring = false);
 	void state(const AthrillStateParts *parts);
 	void configure_before_run();
 	void identity(void *context, IdentityItem item) const;
@@ -141,7 +141,7 @@ private:
 	AthrillMachine() = default;
 	~AthrillMachine() = default;
 	static AthrillMachine process_machine;
-	static Handle create_impl(const CmdOptionType &, MachineError &, bool process, const AthrillStateDisks *);
+	static Handle create_impl(const CmdOptionType &, MachineError &, bool process, const char *, bool);
 	FILE *console = nullptr;
 #ifdef ATHRILL_ENABLE_MULTI_INSTANCE
 	FILE *console_log = nullptr;

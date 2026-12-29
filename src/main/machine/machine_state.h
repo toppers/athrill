@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 std_bool athrill_machine_restoring(void);
+const char *athrill_machine_changes_directory(void);
 #ifdef ATHRILL_TARGET_HAS_STATE
 void target_cpu_state(const AthrillStateParts *parts);
 void target_device_state(const AthrillStateParts *parts);

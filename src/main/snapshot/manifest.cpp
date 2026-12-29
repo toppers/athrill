@@ -127,7 +127,9 @@ Json Store::write_parts(size_t index) const
 			item.members["values"] = part.values;
 		}
 		else {
-			item.members["file"] = Json(part.file);
+			if (part.kind != "disk") {
+				item.members["file"] = Json(part.file);
+			}
 			item.members["size"] = Json(part.size);
 			item.members["sha256"] = Json(part.digest);
 		}
@@ -207,7 +209,13 @@ void Store::read_parts(size_t index, Json array)
 				require(part.values.kind == Json::object, "expected noise values");
 			}
 			else {
-				part.file = item.take("file").str();
+				if (part.kind == "disk") {
+					require(index != shared && !part.name.empty() && part.type == "image" && part.version == 1,
+						"invalid disk part");
+				}
+				else {
+					part.file = item.take("file").str();
+				}
 				part.size = item.take("size").u64();
 				part.digest = item.take("sha256").str();
 			}

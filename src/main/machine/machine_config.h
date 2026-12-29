@@ -24,7 +24,7 @@ public:
 
 	void set_debug_romdata();
 	void identity(void *context, IdentityItem item) const;
-	const AthrillStateDisks *disks = nullptr;
+	const char *changes_directory = nullptr;
 	bool restoring = false;
 
 	MemoryAddressMapType memory_map{};

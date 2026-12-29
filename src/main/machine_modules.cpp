@@ -50,6 +50,8 @@ struct Machine {
 	std::string path;			// of its module; empty: athrill3's own CPU
 	std::vector<const char *> args;		// for its module
 	const AthrillCpuModule *module = nullptr;
+	snapshot::Directory changes;
+	std::string directory;
 	AthrillCpuMachine *handle = nullptr;
 	int status = 0;
 	TestRun *test = nullptr;
@@ -492,7 +494,7 @@ void visit(Shared &shared, snapshot::Store &store, AthrillStateMode mode)
 				store.refuse("machine", "", "stop requested");
 			}
 		}
-		if (!machine.module->state || !machine.module->identity || !machine.module->restoring) {
+		if (!machine.module->state || !machine.module->identity || !machine.module->snapshots) {
 			store.refuse("cpu", machine.module->arch, "no snapshot support");
 		}
 		else {
@@ -631,12 +633,14 @@ int create(Machines &machines, std::deque<TimeClient> &clients, Shared &shared)
 		if (machine.handle == nullptr) {
 			return status == 0 ? 1 : status;
 		}
-		if (shared.snapshots && shared.snapshots->source) {
-			if (!machine.module->restoring || !machine.module->identity || !machine.module->state) {
+		if (shared.snapshots) {
+			if (!machine.module->snapshots || !machine.module->identity || !machine.module->state) {
 				std::fprintf(stderr, "ERROR: machine %zu: %s has no snapshot support\n", i, machine.module->arch);
 				return 1;
 			}
-			machine.module->restoring(machine.handle, shared.snapshots->source->images(i));
+			machine.changes.temporary();
+			machine.directory = machine.changes.path.string();
+			machine.module->snapshots(machine.handle, machine.directory.c_str(), shared.snapshots->source != nullptr);
 		}
 		const auto mode = machine.module->console_mode(machine.handle);
 		if (shared.test != nullptr && (mode != ATHRILL_CONSOLE_DEFAULT || machine.module->set_console_output == nullptr)) {

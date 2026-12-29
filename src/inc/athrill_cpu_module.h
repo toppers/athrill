@@ -109,11 +109,9 @@ typedef struct {
 	uint32_t (*console_input)(AthrillCpuMachine *machine, const uint8_t *data, uint32_t size);
 	/* Before run. NULL means this machine can be copied. */
 	const char *(*copy_refusal)(const AthrillCpuMachine *machine);
-	/*
-	 * After create, before load: a snapshot will be restored. Until the mode LOADED the machine then opens
-	 * nothing outside but its own records and logs. It uses the copies in disks, valid until destroy.
-	 */
-	void (*restoring)(AthrillCpuMachine *machine, const AthrillStateDisks *disks);
+	/* After create, before load, for a run with snapshots. The directory for disk changes lasts until destroy.
+	 * On restore keep outputs quiet until LOADED. */
+	void (*snapshots)(AthrillCpuMachine *machine, const char *directory, int restoring);
 	/*
 	 * The machine's parts, in a fixed order. ASK and SAVE: at a boundary, with the machine waiting, by any thread.
 	 * CHECK, LOAD and LOADED: after start and before run, which then goes on from the restored clock.
