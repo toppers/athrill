@@ -64,6 +64,13 @@ Json Store::write_parts(size_t index) const
 			item.members["file"] = Json(part.file);
 			item.members["size"] = Json(part.size);
 			item.members["sha256"] = Json(part.digest);
+			if (!part.own_settings.empty()) {
+				auto &own = item.members["own_settings"];
+				own.kind = Json::array;
+				for (const auto &setting : part.own_settings) {
+					own.list.push_back(Json(setting));
+				}
+			}
 		}
 		result.list.push_back(std::move(item));
 	}
@@ -113,6 +120,11 @@ void Store::read_parts(size_t index, Json array)
 				part.file = item.take("file").str();
 				part.size = item.take("size").u64();
 				part.digest = item.take("sha256").str();
+				if (item.members.count("own_settings")) {
+					for (const auto &setting : item.take("own_settings").items()) {
+						part.own_settings.insert(setting.str());
+					}
+				}
 			}
 			item.done();
 			parts.push_back(std::move(part));
@@ -153,7 +165,18 @@ bool Store::compare(const std::vector<Matches> &actual)
 		machine = i + 1 == must_match.size() ? shared : i;
 		const auto &saved = must_match[i];
 		const auto &now = actual[i];
+		std::set<std::string> own;
+		for (const auto &part : parts) {
+			if (part.machine == machine) {
+				for (const auto &setting : part.own_settings) {
+					own.insert("setting " + setting);
+				}
+			}
+		}
 		for (const auto &[name, value] : saved) {
+			if (own.count(name)) {
+				continue;
+			}
 			auto found = now.find(name);
 			if (found == now.end()) {
 				refuse(name, "", "missing");
@@ -163,7 +186,7 @@ bool Store::compare(const std::vector<Matches> &actual)
 			}
 		}
 		for (const auto &entry : now) {
-			if (!saved.count(entry.first)) {
+			if (!saved.count(entry.first) && !own.count(entry.first)) {
 				refuse(entry.first, "", "additional");
 			}
 		}

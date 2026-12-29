@@ -40,7 +40,7 @@ diff -r first second && echo same
 
 This prints `same`. `rest.txt` has only the last two lines of `whole.txt`, those printed after 60 µs.
 
-Give the same machines, files and settings on restore. `--max-delay-usec` is the distance between two moments at
+Give the same machines, files and settings on restore; [some can differ](#from-one-moment-in-different-ways). `--max-delay-usec` is the distance between two moments at
 which a snapshot can be taken, 1 ms by default. Each directory must be new.
 
 For an EV3 with an RTOS and a robot, a save takes about 0.1 s, a restore adds about 0.25 s to the start and a
@@ -67,6 +67,21 @@ you need the snapshot. You can move it and set the new path in the device config
 A snapshot is never changed after it was made. `--save` to a directory that exists is an error.
 If a save asked for with `--save` or `save` is refused, Athrill prints all reasons. A test fails at that step.
 With `--save` the machines go on, and the exit status is 1 at the end.
+
+## From one moment in different ways
+
+A restore never changes the snapshot, so several runs can start from it. These can differ from run to run:
+
+| What | How |
+|---|---|
+| Noise of the sensors | `--noise-seed` |
+| Button presses to come | `DEVICE_CONFIG_BUTTON_EVENTS`: the entries until the saved time stay as they are, later ones are free |
+| Commands to the robot to come | `DEVICE_CONFIG_ROBOT_RUNTIME_COMMANDS`, in the same way |
+| Keys and clicks in the viewer | those of the new run |
+
+The same choices give the same run, except for what a person does in the viewer. An entry that was added, changed or
+taken away before the saved time is refused, as it would come too late. The message gives that time. For commands it is
+the time of the physics, which can be ahead of the CPU.
 
 ## Before you give a snapshot away
 
@@ -180,6 +195,9 @@ For `part-6.bin`, the 6 counts from zero across all machines and then the shared
 
 Each machine gives its architecture, core and target versions, program, memory map and device tree.
 A device setting has the name `setting <key>`. Host paths, ports and addresses are left out.
+A part can compare a setting itself, as a list of inputs that may go on differently. It then has the names in
+`"own_settings": ["DEVICE_CONFIG_BUTTON_EVENTS"]`, and athrill3 does not compare these settings of its machine. The part has
+to name the same ones on restore, or it is refused: a version of a device that compares less can so never pass unnoticed.
 The shared table gives the system. With a bus it also gives `bus` and `bus config`.
 With physics it gives `physics` and `physics cycle` in ns. Only the entries in use are present.
 
@@ -279,7 +297,7 @@ On save:
 On restore, also:
 
 - another format, version of a part, system, core, target or library
-- other machines, inputs, settings, `--max-delay-usec` or `--physics-cycle-usec`
+- other machines, settings, `--max-delay-usec` or `--physics-cycle-usec`, and other inputs until the saved time
 - a missing or additional part, a member that this version does not know, a wrong size or SHA-256, a value out of its
   range
 
@@ -343,6 +361,7 @@ typedef struct {
 
 /* In AthrillStateIo, called from the part's fields in every mode */
 	void (*disk)(void *context, const char *setting, const char *path);
+	void (*own_setting)(void *context, const char *setting);
 
 /* athrill_physics_state, athrill_device_bus_state */
 typedef void (*AthrillPhysicsState)(const AthrillStateParts *parts);

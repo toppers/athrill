@@ -83,7 +83,10 @@ void identity(const AthrillCpuMachine *m, void *context,
 	void (*item)(void *, const char *, const void *, size_t, int))
 {
 	item(context, "program", m->program.data(), m->program.size(), 1);
-	item(context, "setting speed", "1", 1, 0);
+	const char *speed = std::getenv("SPEED") ? std::getenv("SPEED") : "1";
+	if (*speed) {
+		item(context, "setting speed", speed, std::strlen(speed), 0);
+	}
 	item(context, "setting label", "\xe6\xb0\xb4", 3, 0);
 }
 
@@ -114,6 +117,9 @@ void state(AthrillCpuMachine *m, const AthrillStateParts *parts)
 			if (!m->changes) {
 				io->refuse(io->context, "cannot load changes");
 			}
+		}
+		if (std::getenv("OWN")) {
+			io->own_setting(io->context, "speed");
 		}
 		parts->end(parts->context);
 	}

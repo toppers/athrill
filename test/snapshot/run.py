@@ -174,6 +174,26 @@ def errors():
                             RESTORE="1", status=1)
 
 
+def own_settings():
+    """A setting that a part compares itself can differ. Both sides have to say so."""
+    run(*modules, "--save", "2ms:own", *machines, OWN="1")
+    for machine in manifest("own")["machines"]:
+        assert part(machine["parts"], "cpu")["own_settings"] == ["speed"]
+        assert machine["must_match"]["setting speed"] == "1"
+    before = files("own")
+    for speed in ("2", ""):
+        restore("own", OWN="1", SPEED=speed)
+    assert files("own") == before
+    run(*modules, "--save", "2ms:none", *machines, OWN="1", SPEED="")
+    restore("none", OWN="1", SPEED="2")
+    for path, env, reason in [("a", {"SPEED": "2"}, "setting speed: needs 1, this is 2"),
+                              ("a", {"SPEED": ""}, "setting speed: missing"),
+                              ("a", {"OWN": "1"}, "cpu: the setting speed was compared by athrill3"),
+                              ("own", {"SPEED": "2"}, "cpu: the setting speed is not compared"),
+                              ("none", {"SPEED": "2"}, "cpu: the setting speed is not compared")]:
+        assert reason in restore(path, status=1, **env), reason
+
+
 def test_files():
     path = Path("tests")
     path.mkdir()
@@ -249,6 +269,7 @@ def main():
     restore("a", "--noise-seed", "gyro=18446744073709551615", "--save", "2ms:seed")
     assert part(manifest("seed")["machines"][0]["parts"], "noise")["values"]["seed"] == "ffffffffffffffff"
     errors()
+    own_settings()
     message = run(*modules, "--save", "1ms:refused", *machines, status=1, REFUSE="1")
     assert "busy bus" in message and "busy cpu" in message
     assert not Path("refused").exists() and not Path("refused.partial").exists()

@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-#define ATHRILL_STATE_ABI 1U
+#define ATHRILL_STATE_ABI 2U
 
 typedef enum {
 	ATHRILL_STATE_ASK,	/* can it be saved? */
@@ -63,6 +63,9 @@ typedef struct {
 	/* The read-only image that this part's changes refer to. Give the same setting in every mode.
 	 * The host checks the file on asking, records its size and hash on saving and compares them on checking. */
 	void (*disk)(void *context, const char *setting, const char *path);
+	/* This part compares the device setting itself, so another value is not refused for the machine. Call it in every
+	 * mode, also without a value. A list of later inputs is such a setting: only what is over has to be the same. */
+	void (*own_setting)(void *context, const char *setting);
 } AthrillStateIo;
 
 /* All parts */

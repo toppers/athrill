@@ -131,7 +131,8 @@ Store::Store()
 			s.error(*s.current, reason);
 		},
 		api.outside,
-		[](void *ctx, const char *setting, const char *path) { static_cast<Store *>(ctx)->disk(setting, path); }};
+		[](void *ctx, const char *setting, const char *path) { static_cast<Store *>(ctx)->disk(setting, path); },
+		[](void *ctx, const char *setting) { static_cast<Store *>(ctx)->own_settings.insert(setting); }};
 }
 
 void Store::phase(AthrillStateMode mode)
@@ -197,6 +198,7 @@ void Store::begin(const char *kind, const char *name, const char *type, uint32_t
 	it->used = true;
 	current = &*it;
 	fields.clear();
+	own_settings.clear();
 	bad_part = false;
 	if (it->kind == "noise" || api.mode == ATHRILL_STATE_ASK) {
 		return;
@@ -239,6 +241,17 @@ void Store::end()
 			bool exact = input.peek() == EOF && !input.bad();
 			input.close();
 			require(exact, "extra bytes");
+		}
+		if (api.mode == ATHRILL_STATE_ASK) {
+			part.own_settings = own_settings;
+		}
+		if (api.mode == ATHRILL_STATE_CHECK) {
+			for (const auto &setting : part.own_settings) {
+				require(own_settings.count(setting) != 0, "the setting " + setting + " is not compared by this build");
+			}
+			for (const auto &setting : own_settings) {
+				require(part.own_settings.count(setting) != 0, "the setting " + setting + " was compared by athrill3");
+			}
 		}
 	}
 	catch (const std::exception &e) {

@@ -22,6 +22,7 @@ struct Part {
 	std::string file;
 	uint64_t size = 0;
 	std::string digest;
+	std::set<std::string> own_settings;	// what this part compares itself
 	Json values{Json::object};
 	bool used = false;
 
@@ -35,6 +36,7 @@ class Store {
 	size_t machine = shared;
 	Part *current = nullptr;
 	std::set<std::string> fields;
+	std::set<std::string> own_settings;	// of the current part
 	std::ifstream input;
 	std::ofstream output;
 	bool failed = false;
