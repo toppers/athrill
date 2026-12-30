@@ -121,6 +121,9 @@ void cpuemu_init(void *(*cpu_run)(void *), void *opt)
 
 	cpu_init();
 	athrill_idle_spin_halt_init();
+#ifdef ATHRILL_ENABLE_POLL_FAST_FORWARD
+	athrill_poll_fast_forward_init();
+#endif
 	if (athrill_host_function_init() != STD_E_OK) {
 		std::cerr << "ERROR: host-function initialisation failed\n";
 		exit(1);

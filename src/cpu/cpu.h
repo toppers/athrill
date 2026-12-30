@@ -7,6 +7,9 @@
 #include "assert.h"
 #include "athrill_memory.h"
 #include "athrill_idle_spin_halt.h"
+#ifdef ATHRILL_ENABLE_POLL_FAST_FORWARD
+#include "athrill_poll_fast_forward.h"
+#endif
 #include "std_errno.h"
 
 typedef struct {
@@ -49,6 +52,9 @@ typedef struct {
 	CachedOperationCodeType *last_cached_code;
 	AthrillMemHeadType memory;
 	AthrillIdleSpinHaltState halt;
+#ifdef ATHRILL_ENABLE_POLL_FAST_FORWARD
+	AthrillPollFastForward poll_fast_forward;
+#endif
 #ifdef ATHRILL_TARGET_CPU_CONTEXT
 	TargetCpuStateType target_state;
 #endif
