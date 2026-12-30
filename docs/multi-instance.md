@@ -48,6 +48,7 @@ On Windows the machines use the CPU of `athrill3` itself.
 | `--bus <name>=<other>` in a machine's group, with `--device-bus` | any | shared, 1 ms |
 | `--physics <module>` before the first `--machine` | any | shared, 1 ms |
 | `--physics-cycle-usec <usec>` with `--physics` | any | shared, 1 ms |
+| `--save` or `--restore` before the first `--machine` ([snapshots](snapshot.md)) | any | shared, 1 ms; a single machine too |
 
 With any of these options, `--max-delay-usec` sets the delay for all machines. The default is 1000 us.
 
