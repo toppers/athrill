@@ -51,6 +51,17 @@ if(ATHRILL_ENABLE_PARALLEL_CORES)
     add_compile_definitions(ATHRILL_ENABLE_PARALLEL_CORES)
 endif()
 
+# Polling loops fast, with DEVICE_CONFIG_POLL_FAST_FORWARD 1 (docs/poll-fast-forward.md).
+# A target that can do it sets ATHRILL_TARGET_SUPPORTS_POLL_FAST_FORWARD; with the
+# option OFF nothing is built.
+option(ATHRILL_ENABLE_POLL_FAST_FORWARD "Offer to fast-forward loops that poll a device register" OFF)
+if(ATHRILL_ENABLE_POLL_FAST_FORWARD)
+    if(NOT ATHRILL_TARGET_SUPPORTS_POLL_FAST_FORWARD)
+        message(FATAL_ERROR "ATHRILL_ENABLE_POLL_FAST_FORWARD needs a target that supports it")
+    endif()
+    add_compile_definitions(ATHRILL_ENABLE_POLL_FAST_FORWARD)
+endif()
+
 # Link-time optimisation lets the compiler inline across Athrill's static
 # libraries (CPU, bus, MPU, devices); about 13% faster on the V850E2M
 # target. Enabled when the toolchain supports it (MSVC uses /GL and /LTCG).
@@ -166,6 +177,9 @@ set(ATHRILL_MAIN_SOURCES
 )
 if(ATHRILL_ENABLE_PARALLEL_CORES)
     list(APPEND ATHRILL_MAIN_SOURCES "${ATHRILL_SRC_DIR}/main/athrill_core_parallel.c")
+endif()
+if(ATHRILL_ENABLE_POLL_FAST_FORWARD)
+    list(APPEND ATHRILL_MAIN_SOURCES "${ATHRILL_SRC_DIR}/main/athrill_poll_fast_forward.c")
 endif()
 if(ATHRILL_ENABLE_MULTI_INSTANCE AND ATHRILL_TARGET_SUPPORTS_MULTI_INSTANCE)
 	if(NOT WIN32)
