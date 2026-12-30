@@ -1,8 +1,13 @@
 # Snapshots: save a running simulation and go on from it later
 
-**This works only for the EV3 board for now** ([athrill-target-arm926](https://github.com/hakoniwalab/athrill-target-arm926)),
-alone or with a robot in the [Hakoniwa Robot Runtime](https://github.com/hakoniwalab/hakoniwa-robot-runtime).
-Other targets are refused. **The file format can change** without a way to read older snapshots.
+**This works for these boards for now:**
+
+- the LEGO EV3 ([athrill-target-arm926](https://github.com/hakoniwalab/athrill-target-arm926)), alone or with a robot in
+  the [Hakoniwa Robot Runtime](https://github.com/hakoniwalab/hakoniwa-robot-runtime)
+- Pixhawk 4 and Pixhawk 6C ([athrill-target-stm32](https://github.com/hakoniwalab/athrill-target-stm32/blob/main/docs/snapshot.md),
+  with an example with PX4)
+
+Other targets are refused, and so is a board with a device that cannot be saved. **The file format can change** without a way to read older snapshots.
 
 A snapshot is a directory with the state of all machines, the buses between them and the physics at one moment
 of virtual time. Athrill can start from it again later, as often as you like.
@@ -43,6 +48,10 @@ This prints `same`. `rest.txt` has only the last two lines of `whole.txt`, those
 Give the same machines, files and settings on restore; [some can differ](#from-one-moment-in-different-ways). `--max-delay-usec` is the distance between two moments at
 which a snapshot can be taken, 1 ms by default. Each directory must be new.
 
+**Compare with a run that has `--save` too**, at any time, and the same `--max-delay-usec`. Both options stop the CPU at
+every such moment. A single machine without them has no such stops, and its program can see an event at another
+instruction. So the run can differ, although saving itself changes nothing.
+
 For an EV3 with an RTOS and a robot, a save takes about 0.1 s, a restore adds about 0.25 s to the start and a
 snapshot has about 2 MB (Apple M2 Pro).
 
@@ -77,6 +86,7 @@ A restore never changes the snapshot, so several runs can start from it. These c
 | Noise of the sensors | `--noise-seed` |
 | Button presses to come | `DEVICE_CONFIG_BUTTON_EVENTS`: the entries until the saved time stay as they are, later ones are free |
 | Commands to the robot to come | `DEVICE_CONFIG_ROBOT_RUNTIME_COMMANDS`, in the same way |
+| Wind on an [aircraft in the process](https://github.com/hakoniwalab/athrill-device/blob/main/docs/in-process-aircraft.md#wind-over-time) | `HAKO_AIRCRAFT_WIND`, in the same way |
 | Keys and clicks in the viewer | those of the new run |
 
 The same choices give the same run, except for what a person does in the viewer. An entry that was added, changed or
