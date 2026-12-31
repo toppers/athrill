@@ -337,6 +337,9 @@ src/main/device_bus_host.cpp
 src/main/device_bus_host.h
 src/main/jit/athrill_jit.c
 src/main/jit/athrill_jit.h
+src/main/jit/athrill_jit_memory.c
+src/main/jit/athrill_jit_memory.h
+src/main/jit/sljitConfigPre.h
 src/main/machine/athrill_machine.cpp
 src/main/machine/athrill_machine.h
 src/main/machine/cpu_clock.h
@@ -388,6 +391,7 @@ test/core_scheduler/CMakeLists.txt
 test/core_scheduler/core_scheduler_test.c
 test/invalid_config_test.py
 test/jit/CMakeLists.txt
+test/jit/code_memory_test.c
 test/jit/jit_test.c
 test/jit/mutation_check.sh
 test/machines/CMakeLists.txt
