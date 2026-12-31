@@ -36,7 +36,9 @@ A loop is counted when one whole turn, executed instruction by instruction in th
 
 Everything else is executed as before. That includes a loop that counts down a limit, one that calls a function that
 saves registers on the stack, and one that reads a register whose model does not make this promise. With more than one
-core the option is not used, because another core can change the memory that the loop reads.
+core the option is off by default. A target that runs its cores one at a time within a round can enable it.
+While one core has its turn, no other core executes, so the memory that the loop reads cannot change.
+With several cores and `DEBUG_FUNC_PARALLEL_CORES 1` the option stays off and Athrill warns.
 
 ## For a target
 
@@ -44,3 +46,8 @@ Set `ATHRILL_TARGET_SUPPORTS_POLL_FAST_FORWARD` before including `cmake/AthrillC
 turns with `athrill_poll_fast_forward_clocks()` ([header](../src/inc/athrill_poll_fast_forward.h)). The hook `stable_read`
 is a good place to start from: a loop that does not read such a register costs nothing. athrill-target-riscv does it for
 the ESP32-C3.
+
+With `ATHRILL_TARGET_MULTI_CORE_BATCH`, define `ATHRILL_TARGET_POLL_FAST_FORWARD_MULTI_CORE` in `cpu_config.h`
+to allow this with several cores. With several running cores, count only whole turns up to and including the
+last clock at which this core may read devices (`order_limit` of `cpu_supply_clocks_in_order`). The ESP32-S3
+uses this rule.
