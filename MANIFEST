@@ -1,5 +1,5 @@
 PACKAGE athrill
-VERSION 3.2.0
+VERSION 3.3.0
 
 LICENSE
 MANIFEST
@@ -26,6 +26,7 @@ docs/console-input.md
 docs/images/px4-lidar-demo.svg
 docs/jit-experiment.md
 docs/multi-instance.md
+docs/poll-fast-forward.md
 docs/px4-lidar-demo.md
 docs/snapshot.md
 docs/spec/state-not-saved.txt
@@ -210,6 +211,7 @@ src/inc/athrill_machine_program.h
 src/inc/athrill_machine_thread.h
 src/inc/athrill_mpthread.h
 src/inc/athrill_physics.h
+src/inc/athrill_poll_fast_forward.h
 src/inc/athrill_sim_time.h
 src/inc/athrill_state.h
 src/inc/athrill_time_module.h
@@ -321,6 +323,7 @@ src/main/athrill_cpu_module.cpp
 src/main/athrill_host_function.c
 src/main/athrill_host_function_state.h
 src/main/athrill_idle_spin_halt.c
+src/main/athrill_poll_fast_forward.c
 src/main/console_endpoint.cpp
 src/main/console_endpoint.h
 src/main/console_input.cpp

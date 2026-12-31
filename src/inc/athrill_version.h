@@ -7,6 +7,6 @@
  *  Y: function
  *  Z: bug fix, small changes
  */
-#define ATHRILL_CORE_VERSION "3.2.0"
+#define ATHRILL_CORE_VERSION "3.3.0"
 
 #endif
