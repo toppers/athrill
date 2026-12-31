@@ -73,6 +73,25 @@ Results on 2026-11-09 with sljit 23d64b7:
 
 On macOS arm64 the tests run three times: with direct links, with every link through its slot (`athrill-jit-slots`), and with a branch that reaches 8 KB only, so that both kinds are mixed (`athrill-jit-reach`).
 
+## Code memory
+
+Athrill supplies sljit with space for generated code. It takes memory from
+the host in multiples of 64 KiB and aligns each block to 8 bytes. The pool
+keeps a list for each size range and a bitmap showing which lists have room.
+An allocation checks up to four blocks in its own range. If none fits, it
+takes the first block in the next larger range with space.
+
+Freeing a block joins it with any free neighbours. A whole chunk goes back
+to the host if the remaining chunks would still hold more than one and a
+half times the space in use. After the last free, one chunk stays ready.
+On arm64 Macs, each thread can write code after allocation and run it after
+sljit finishes writing or the thread frees a block.
+
+The `athrill-jit-code-memory` test checks for overlap and damaged contents
+across four threads. With 100,000 holes, the search took six steps on macOS
+arm64. The limit is nine, counting four candidates, four bitmap words and
+one larger block.
+
 ## Direct links
 
 An exit has a NOP before the jump through its slot. Linking replaces the NOP by a branch to the block, and unlinking puts the NOP back. The Arm architecture allows these two instructions to be exchanged while another processor may run them. macOS lets a thread either write or run code pages, so each change switches the calling thread to writing and back; unlinking many exits does it once.

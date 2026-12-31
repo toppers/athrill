@@ -114,6 +114,7 @@ if(ATHRILL_ENABLE_JIT)
     endif()
     set(ATHRILL_JIT_SOURCES
         "${ATHRILL_SRC_DIR}/main/jit/athrill_jit.c"
+        "${ATHRILL_SRC_DIR}/main/jit/athrill_jit_memory.c"
         "${ATHRILL_SLJIT_DIR}/sljit_src/sljitLir.c")
     list(APPEND ATHRILL_BASE_INCLUDE_DIRS
         "${ATHRILL_SRC_DIR}/main/jit"
@@ -366,7 +367,8 @@ function(athrill_apply_common_settings target_name)
     if(ATHRILL_ENABLE_JIT)
         # SLJIT_DEBUG 0: sljit's own assertions off (as in a release build of sljit)
         target_compile_definitions("${target_name}" PRIVATE
-            ATHRILL_ENABLE_JIT SLJIT_CONFIG_AUTO=1 SLJIT_DEBUG=0 SLJIT_VERBOSE=0)
+            ATHRILL_ENABLE_JIT SLJIT_HAVE_CONFIG_PRE=1 SLJIT_CONFIG_AUTO=1
+            SLJIT_DEBUG=0 SLJIT_VERBOSE=0)
     endif()
     if(MSVC)
         target_compile_features("${target_name}" PRIVATE c_std_11 cxx_std_17)
