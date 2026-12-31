@@ -8,16 +8,17 @@ You can evaluate bare metal programs or embedded control programs running on rea
 Athrill started in the TOPPERS project with the V850. Version 3
 (`athrill3`, from v3.0.0) is a CPU-independent core in C++, with one
 repository per target; the C generation ends with v1.2.1.
-Athrill supports six instruction sets:
+Athrill supports seven instruction sets:
 
 | Target repository | Instruction set | What runs on it |
 | --- | --- | --- |
 | [athrill-target-v850e2m](https://github.com/toppers/athrill-target-v850e2m) | V850E2M | TOPPERS real-time OS programs |
 | [athrill-target-rh850f1x](https://github.com/toppers/athrill-target-rh850f1x) | RH850 (F1x) | programs for the RH850/F1x microcontrollers |
-| [athrill-target-riscv](https://github.com/hakoniwalab/athrill-target-riscv) | RISC-V (RV64IMFC) | PX4 on the AIFoundry Erbium board, a board target in upstream PX4 |
+| [athrill-target-riscv](https://github.com/hakoniwalab/athrill-target-riscv) | RISC-V (RV64IMFC, RV32IMC) | the unmodified AtomVM on an ESP32-C3; PX4 on the AIFoundry Erbium board, a board target in upstream PX4 |
 | [athrill-target-stm32](https://github.com/hakoniwalab/athrill-target-stm32) | Armv7-M (Cortex-M7) | the unmodified PX4 firmware of Pixhawk 4 (`px4_fmu-v5`), flown from QGroundControl |
-| [athrill-target-armv8a](https://github.com/hakoniwalab/athrill-target-armv8a) | Armv8-A (Cortex-A53, Cortex-A72) | the Raspberry Pi OS of an SD card on a Raspberry Pi Zero 2 W; Linux on a Raspberry Pi 4 |
+| [athrill-target-armv8a](https://github.com/hakoniwalab/athrill-target-armv8a) | Armv8-A (Cortex-A53, Cortex-A72, Cortex-A76) | the Raspberry Pi OS of an SD card on a Raspberry Pi Zero 2 W, 4 and 5 |
 | [athrill-target-arm926](https://github.com/hakoniwalab/athrill-target-arm926) | Armv5TE (ARM926EJ-S) | programs for the LEGO MINDSTORMS EV3, such as unmodified EV3RT on TOPPERS/HRP3 with its memory protection |
+| [athrill-target-xtensa](https://github.com/hakoniwalab/athrill-target-xtensa) | Xtensa LX7 | the unmodified AtomVM on an ESP32-S3 with its two cores |
 
 Athrill runs on a virtual clock (one clock per instruction, idle time
 skipped), so a run repeats exactly from the same inputs, and it can run in
