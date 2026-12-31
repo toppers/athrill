@@ -10,6 +10,7 @@
 #include <fstream>
 #include <limits>
 #include <random>
+#include <vector>
 
 namespace snapshot {
 namespace fs = std::filesystem;
@@ -23,7 +24,10 @@ inline std::string hash(const void *data, size_t size)
 
 inline std::string hash_file(const fs::path &path)
 {
-	std::ifstream in(path, std::ios::binary);
+	std::vector<char> stream(1024 * 1024);
+	std::ifstream in;
+	in.rdbuf()->pubsetbuf(stream.data(), static_cast<std::streamsize>(stream.size()));
+	in.open(path, std::ios::binary);
 	require(in.is_open(), "cannot open file");
 	Sha256 sha;
 	char buffer[65536];
