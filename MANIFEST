@@ -407,6 +407,7 @@ test/malformed_elf_test.py
 test/snapshot/CMakeLists.txt
 test/snapshot/cpu.cpp
 test/snapshot/run.py
+test/snapshot/sha256.cpp
 test/snapshot/world.cpp
 test/symbol_lookup_test.c
 test/test_files/CMakeLists.txt
